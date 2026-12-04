@@ -4,5 +4,7 @@
 router_certs.json
 router_cert.pin
 router_login_page.html
+panel_cert.pem
+panel_key.pem
 __pycache__/
 *.pyc

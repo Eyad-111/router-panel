@@ -11,7 +11,10 @@ own page does, and returns clean JSON to the page.
 Only the Python standard library is used. Run:  python server.py
 """
 import argparse
+import base64
 import hashlib
+import html as htmllib
+import math
 import http.client
 import http.server
 import json
@@ -29,7 +32,7 @@ import warnings
 import webbrowser
 from xml.etree import ElementTree as ET
 
-VERSION = "1.4"   # shown on the login page; bump on every change
+VERSION = "1.5"   # shown on the login page; bump on every change
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB_DIR = os.path.join(HERE, "web")
 PIN_FILE = os.path.join(HERE, "router_certs.json")
@@ -42,6 +45,11 @@ SKIP_LUAS = re.compile(r"Query_AccessDevice|Prevent|Upgrade_Query|Diagnosis\w*Re
 # websites allowed to use this panel from the browser (the GitHub Pages copy of the page)
 ALLOWED_ORIGINS = {o.strip().rstrip("/") for o in
                    os.environ.get("PANEL_ORIGINS", "https://eyad-111.github.io").split(",") if o.strip()}
+SITE_URL = os.environ.get("PANEL_SITE", "https://eyad-111.github.io/router-panel/web/")
+CERT_FILE = os.path.join(HERE, "panel_cert.pem")   # self-signed, for HTTPS on the home network (phone)
+KEY_FILE = os.path.join(HERE, "panel_key.pem")
+HTTPS_PORT = None                                   # set in main() when the HTTPS server is up
+PANEL_PORT = 8080                                   # set in main()
 BROWSER_IDLE_LOGOUT = 30 * 60   # log the router out after 30 min with no page open
 KEEPALIVE_EVERY = 45            # seconds
 
@@ -463,6 +471,7 @@ def keepalive_loop():
 
 class Handler(http.server.BaseHTTPRequestHandler):
     server_version = "RouterPanel/1.0"
+    timeout = 60
 
     def log_message(self, fmt, *args):
         pass
@@ -487,7 +496,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         origin = (self.headers.get("Origin") or "").rstrip("/")
         if not origin:
             return True             # not a cross-site browser request
-        return origin in ALLOWED_ORIGINS or origin == "http://" + (self.headers.get("Host") or "")
+        host_hdr = self.headers.get("Host") or ""
+        return origin in ALLOWED_ORIGINS or origin in ("http://" + host_hdr, "https://" + host_hdr)
 
     def _cors(self):
         origin = (self.headers.get("Origin") or "").rstrip("/")
@@ -527,11 +537,34 @@ class Handler(http.server.BaseHTTPRequestHandler):
             raise RouterError("request too large")
         return json.loads(self.rfile.read(n) or b"{}")
 
+    def _trust_page(self):
+        """The phone opens this once (Advanced -> Proceed); then it sends the user back to the site."""
+        host = self.headers.get("Host") or ""
+        if not re.match(r"^[\d.]+:\d+$", host):
+            self.send_error(404)
+            return
+        back = SITE_URL + "?helper=" + host
+        page = ("<!doctype html><html lang='ar' dir='rtl'><head><meta charset='utf-8'>"
+                "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                "<meta http-equiv='refresh' content='1; url=%s'><title>تمام</title></head>"
+                "<body style='font-family:sans-serif;text-align:center;padding:40px'>"
+                "<h2>✅ تمام، الموبايل بقى واثق في البرنامج</h2>"
+                "<p><a href='%s'>ارجع للوحة</a></p></body></html>") % (htmllib.escape(back), htmllib.escape(back))
+        data = page.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     # ---------- static files ----------
     def do_GET(self):
         path = urllib.parse.urlparse(self.path).path
         if path.startswith("/api/"):
             return self._json(405, {"error": "use POST"})
+        if path == "/trust":
+            return self._trust_page()
         if path == "/":
             path = "/index.html"
         full = os.path.realpath(os.path.join(WEB_DIR, path.lstrip("/")))
@@ -561,12 +594,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             body = self._body()
             if path == "/api/status":
                 ok = touch_session(self._sid() or "") and ROUTER.logged_in
-                port = self.server.server_address[1]
                 links = {}
                 if ok and self.server.server_address[0] != "127.0.0.1":
                     lan = local_ip(ROUTER.host)
                     if lan:
-                        links["lan"] = f"http://{lan}:{port}"
+                        links["lan"] = f"http://{lan}:{PANEL_PORT}"
+                        links["lanIp"] = lan
+                        if HTTPS_PORT:
+                            links["phone"] = f"{SITE_URL}?helper={lan}:{HTTPS_PORT}"
                 return self._json(200, {"loggedIn": ok, "user": ROUTER.user if ok else "",
                                         "router": ROUTER.host, "links": links, "version": VERSION})
 
@@ -589,8 +624,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     ROUTER.login(user, pw)
                 sid = secrets.token_urlsafe(24)
                 with SESS_LOCK:
-                    SESSIONS.clear()
-                    SESSIONS[sid] = time.time()
+                    SESSIONS[sid] = time.time()      # PC and phone can stay signed in together
+                    for old in sorted(SESSIONS, key=SESSIONS.get)[:-8]:
+                        del SESSIONS[old]
                 save_state()
                 return self._json(200, {"ok": True, "user": user, "token": sid}, {
                     "Set-Cookie": f"rp_sid={sid}; Path=/; HttpOnly; SameSite=Strict"})
@@ -644,6 +680,128 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._json(500, {"error": "خطأ: %s" % e})
 
 
+# ---------- self-signed certificate (standard library only) ----------
+# The phone opens the panel over HTTPS on the home network. There is no way to get a
+# trusted certificate for a private IP, so we make our own once; the phone accepts it
+# with "Advanced -> Proceed" the first time.
+
+def _der(tag, content):
+    n = len(content)
+    if n < 0x80:
+        ln = bytes([n])
+    else:
+        b = n.to_bytes((n.bit_length() + 7) // 8, "big")
+        ln = bytes([0x80 | len(b)]) + b
+    return bytes([tag]) + ln + content
+
+
+def _der_int(v):
+    return _der(0x02, v.to_bytes(max(1, (v.bit_length() + 8) // 8), "big"))
+
+
+def _der_seq(*items):
+    return _der(0x30, b"".join(items))
+
+
+def _der_oid(dotted):
+    parts = [int(x) for x in dotted.split(".")]
+    out = bytes([40 * parts[0] + parts[1]])
+    for p in parts[2:]:
+        enc = [p & 0x7F]
+        p >>= 7
+        while p:
+            enc.append(0x80 | (p & 0x7F))
+            p >>= 7
+        out += bytes(reversed(enc))
+    return _der(0x06, out)
+
+
+_SMALL_PRIMES = [p for p in range(3, 2000, 2) if all(p % d for d in range(3, int(p ** 0.5) + 1, 2))]
+
+
+def _probable_prime(n, rounds=40):
+    for p in _SMALL_PRIMES:
+        if n % p == 0:
+            return n == p
+    d, s = n - 1, 0
+    while d % 2 == 0:
+        d //= 2
+        s += 1
+    for _ in range(rounds):
+        x = pow(secrets.randbelow(n - 3) + 2, d, n)
+        if x in (1, n - 1):
+            continue
+        for _ in range(s - 1):
+            x = pow(x, 2, n)
+            if x == n - 1:
+                break
+        else:
+            return False
+    return True
+
+
+def _random_prime(bits):
+    while True:
+        c = secrets.randbits(bits) | (3 << (bits - 2)) | 1
+        if _probable_prime(c):
+            return c
+
+
+def make_self_signed_cert(ips):
+    """Return (cert_pem, key_pem): RSA-2048, SHA-256, valid 10 years, SAN = localhost + ips."""
+    e = 65537
+    while True:
+        p, q = _random_prime(1024), _random_prime(1024)
+        phi = (p - 1) * (q - 1)
+        if p != q and math.gcd(e, phi) == 1:
+            break
+    n, d = p * q, pow(e, -1, (p - 1) * (q - 1))
+    sig_alg = _der_seq(_der_oid("1.2.840.113549.1.1.11"), b"\x05\x00")        # sha256WithRSAEncryption
+    name = _der_seq(_der(0x31, _der_seq(_der_oid("2.5.4.3"), _der(0x0C, b"Router Panel"))))
+    utc = lambda t: _der(0x17, time.strftime("%y%m%d%H%M%SZ", time.gmtime(t)).encode())
+    now = time.time()
+    spki = _der_seq(_der_seq(_der_oid("1.2.840.113549.1.1.1"), b"\x05\x00"),
+                    _der(0x03, b"\x00" + _der_seq(_der_int(n), _der_int(e))))
+    san = _der(0x82, b"localhost") + b"".join(_der(0x87, socket.inet_aton(ip)) for ip in ips)
+    exts = _der(0xA3, _der_seq(
+        _der_seq(_der_oid("2.5.29.19"), _der(0x04, _der_seq())),                # basicConstraints: not a CA
+        _der_seq(_der_oid("2.5.29.17"), _der(0x04, _der_seq(san)))))           # subjectAltName
+    tbs = _der_seq(_der(0xA0, _der_int(2)), _der_int(secrets.randbits(63) | 1), sig_alg, name,
+                   _der_seq(utc(now - 86400), utc(now + 3650 * 86400)), name, spki, exts)
+    t = bytes.fromhex("3031300d060960864801650304020105000420") + hashlib.sha256(tbs).digest()
+    k = (n.bit_length() + 7) // 8
+    em = b"\x00\x01" + b"\xff" * (k - len(t) - 3) + b"\x00" + t
+    sig = pow(int.from_bytes(em, "big"), d, n).to_bytes(k, "big")
+    cert = _der_seq(tbs, sig_alg, _der(0x03, b"\x00" + sig))
+    key = _der_seq(*[_der_int(v) for v in (0, n, e, d, p, q, d % (p - 1), d % (q - 1), pow(q, -1, p))])
+
+    def pem(label, der):
+        b = base64.b64encode(der).decode()
+        return "-----BEGIN %s-----\n%s\n-----END %s-----\n" % (
+            label, "\n".join(b[i:i + 64] for i in range(0, len(b), 64)), label)
+    return pem("CERTIFICATE", cert), pem("RSA PRIVATE KEY", key)
+
+
+def start_https(bind, port, lan_ip):
+    """HTTPS copy of the panel for the phone. Returns the server, or None if it can't start."""
+    try:
+        if not (os.path.exists(CERT_FILE) and os.path.exists(KEY_FILE)):
+            cert, key = make_self_signed_cert([ip for ip in ("127.0.0.1", lan_ip) if ip])
+            with open(KEY_FILE, "w", encoding="ascii") as f:
+                f.write(key)
+            with open(CERT_FILE, "w", encoding="ascii") as f:
+                f.write(cert)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(CERT_FILE, KEY_FILE)
+        srv = PanelServer((bind, port), Handler)
+        srv.socket = ctx.wrap_socket(srv.socket, server_side=True, do_handshake_on_connect=False)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        return srv
+    except Exception as e:      # the panel still works without it, just not from the phone link
+        print("HTTPS (phone) not available:", e)
+        return None
+
+
 class PanelServer(http.server.ThreadingHTTPServer):
     # On Windows, SO_REUSEADDR lets a second copy share the port with an old one,
     # and the old one keeps answering. Take the port exclusively instead.
@@ -654,6 +812,9 @@ class PanelServer(http.server.ThreadingHTTPServer):
         if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
+
+    def handle_error(self, request, client_address):
+        pass    # e.g. a phone that hasn't accepted the certificate yet hangs up mid-handshake
 
 
 def local_ip(router_host):
@@ -672,14 +833,17 @@ def main():
     ap = argparse.ArgumentParser(description="Easy Router Panel")
     ap.add_argument("--router", default=os.environ.get("ROUTER_HOST"), help="router address (default: last used, or 192.168.1.1)")
     ap.add_argument("--port", type=int, default=int(os.environ.get("PANEL_PORT", "8080")))
+    ap.add_argument("--https-port", type=int, default=int(os.environ.get("PANEL_HTTPS_PORT", "8443")),
+                    help="HTTPS port for the phone (0 = off)")
     ap.add_argument("--local-only", action="store_true", help="only this PC can open the panel")
     ap.add_argument("--no-browser", action="store_true")
     ap.add_argument("--debug", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--bg", action="store_true", help=argparse.SUPPRESS)  # marks the background copy (install.bat)
     a = ap.parse_args()
 
-    global DEBUG
+    global DEBUG, PANEL_PORT
     DEBUG = a.debug
+    PANEL_PORT = a.port
     a.router = a.router or remembered_host() or "192.168.1.1"
     ROUTER = Router(a.router)
     bind = "127.0.0.1" if a.local_only else "0.0.0.0"
@@ -709,8 +873,17 @@ def main():
     ip = local_ip(a.router)
     if ip and not a.local_only:
         print(f"  From phone (same Wi-Fi):  http://{ip}:{a.port}")
+        if a.https_port:
+            print(f"  Phone link:  {SITE_URL}?helper={ip}:{a.https_port}")
     print("  Close this window to stop  |  اقفل الشباك عشان توقفها")
     print("=" * 52)
+
+    def https_up():
+        global HTTPS_PORT
+        if start_https(bind, a.https_port, ip):     # first run makes the certificate (a few seconds)
+            HTTPS_PORT = a.https_port
+    if a.https_port and not a.local_only:
+        threading.Thread(target=https_up, daemon=True).start()
     if not a.no_browser:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     try:
