@@ -25,9 +25,11 @@ import sys
 import threading
 import time
 import urllib.parse
+import warnings
 import webbrowser
 from xml.etree import ElementTree as ET
 
+VERSION = "1.4"   # shown on the login page; bump on every change
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB_DIR = os.path.join(HERE, "web")
 PIN_FILE = os.path.join(HERE, "router_certs.json")
@@ -71,7 +73,9 @@ def tls_context(legacy=False):
     if legacy:
         # older router firmware only speaks TLS 1.0/1.1 with old ciphers
         try:
-            ctx.minimum_version = ssl.TLSVersion.TLSv1
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", DeprecationWarning)
+                ctx.minimum_version = ssl.TLSVersion.TLSv1
         except (ValueError, AttributeError):
             pass
         try:
@@ -564,7 +568,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if lan:
                         links["lan"] = f"http://{lan}:{port}"
                 return self._json(200, {"loggedIn": ok, "user": ROUTER.user if ok else "",
-                                        "router": ROUTER.host, "links": links})
+                                        "router": ROUTER.host, "links": links, "version": VERSION})
 
             if path == "/api/login":
                 user = str(body.get("username") or "").strip()
@@ -640,6 +644,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._json(500, {"error": "خطأ: %s" % e})
 
 
+class PanelServer(http.server.ThreadingHTTPServer):
+    # On Windows, SO_REUSEADDR lets a second copy share the port with an old one,
+    # and the old one keeps answering. Take the port exclusively instead.
+    allow_reuse_address = os.name != "nt"
+    daemon_threads = True
+
+    def server_bind(self):
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def local_ip(router_host):
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -667,7 +683,15 @@ def main():
     a.router = a.router or remembered_host() or "192.168.1.1"
     ROUTER = Router(a.router)
     bind = "127.0.0.1" if a.local_only else "0.0.0.0"
-    srv = http.server.ThreadingHTTPServer((bind, a.port), Handler)
+    try:
+        srv = PanelServer((bind, a.port), Handler)
+    except OSError:
+        # another copy (maybe an older version) already has the port
+        print(f"Port {a.port} is already in use: the panel is already running.")
+        print("اللوحة شغالة بالفعل في نسخة تانية. اقفلها أو شغّل uninstall.bat وبعدين install.bat.")
+        if not a.no_browser:
+            webbrowser.open(f"http://localhost:{a.port}")
+        sys.exit(1)
     try:
         load_state()
     except Exception:
