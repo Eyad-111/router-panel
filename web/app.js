@@ -480,6 +480,11 @@ function route() {
   clearInterval(autoTimer);
   currentView = { name: view, arg };
   const main = $("#main");
+  if (!main.rpFill) {   // views pass optional cards as null; never show them as the text "null"
+    const orig = main.replaceChildren.bind(main);
+    main.replaceChildren = (...kids) => orig(...kids.filter((k) => k !== null && k !== undefined && k !== false));
+    main.rpFill = true;
+  }
   main.replaceChildren(spinner());
   window.scrollTo(0, 0);
   Promise.resolve(VIEWS[view](main, arg)).catch((e) => {
