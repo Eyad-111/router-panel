@@ -37,6 +37,9 @@ NAME_RE = re.compile(r"^[A-Za-z0-9_]{1,80}$")
 QUERY_RE = re.compile(r"^(\w{1,40}=[\w\-]{0,40}(&\w{1,40}=[\w\-]{0,40}){0,5})?$")
 ACTIONS = {"Apply", "Delete", "Restart", "Reset"}
 SKIP_LUAS = re.compile(r"Query_AccessDevice|Prevent|Upgrade_Query|Diagnosis\w*Req|queryDir|template_token")
+# websites allowed to use this panel from the browser (the GitHub Pages copy of the page)
+ALLOWED_ORIGINS = {o.strip().rstrip("/") for o in
+                   os.environ.get("PANEL_ORIGINS", "https://eyad-111.github.io").split(",") if o.strip()}
 BROWSER_IDLE_LOGOUT = 30 * 60   # log the router out after 30 min with no page open
 KEEPALIVE_EVERY = 45            # seconds
 
@@ -400,6 +403,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     # ---------- helpers ----------
     def _sid(self):
+        tok = self.headers.get("X-Panel-Token")
+        if tok:
+            return tok.strip()
         for part in (self.headers.get("Cookie") or "").split(";"):
             if "=" in part:
                 k, v = part.strip().split("=", 1)
@@ -407,9 +413,38 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return v
         return None
 
+    def _origin_ok(self):
+        """Allow the page served by this server, and the GitHub Pages copy. Block every other website."""
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
+        if host != "localhost" and not re.match(r"^[\d.]+$|^[0-9a-f:]+$", host):
+            return False            # protects against DNS-rebinding tricks
+        origin = (self.headers.get("Origin") or "").rstrip("/")
+        if not origin:
+            return True             # not a cross-site browser request
+        return origin in ALLOWED_ORIGINS or origin == "http://" + (self.headers.get("Host") or "")
+
+    def _cors(self):
+        origin = (self.headers.get("Origin") or "").rstrip("/")
+        if origin in ALLOWED_ORIGINS:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Panel-Token")
+            self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Private-Network", "true")
+            self.send_header("Access-Control-Max-Age", "600")
+
+    def do_OPTIONS(self):
+        ok = self._origin_ok() and (self.headers.get("Origin") or "").rstrip("/") in ALLOWED_ORIGINS
+        self.send_response(204 if ok else 403)
+        if ok:
+            self._cors()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def _json(self, code, obj, extra_headers=None):
         data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
+        self._cors()
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         for k, v in (extra_headers or {}).items():
@@ -454,6 +489,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         global ROUTER
         path = urllib.parse.urlparse(self.path).path
+        if not self._origin_ok():
+            return self._json(403, {"error": "الموقع ده مش مسموح له يستخدم اللوحة"})
         try:
             body = self._body()
             if path == "/api/status":
@@ -489,7 +526,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     SESSIONS.clear()
                     SESSIONS[sid] = time.time()
                 save_state()
-                return self._json(200, {"ok": True, "user": user}, {
+                return self._json(200, {"ok": True, "user": user, "token": sid}, {
                     "Set-Cookie": f"rp_sid={sid}; Path=/; HttpOnly; SameSite=Strict"})
 
             # everything below needs a signed-in browser
@@ -560,6 +597,7 @@ def main():
     ap.add_argument("--local-only", action="store_true", help="only this PC can open the panel")
     ap.add_argument("--no-browser", action="store_true")
     ap.add_argument("--debug", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--bg", action="store_true", help=argparse.SUPPRESS)  # marks the background copy (install.bat)
     a = ap.parse_args()
 
     global DEBUG
