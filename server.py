@@ -1,0 +1,589 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+لوحة الراوتر السهلة — سيرفر محلي صغير
+Easy Router Panel — a tiny local server for ZTE ZXHN H188A (WE) routers.
+
+It serves the web page in ./web and talks to the router on your behalf:
+logs in, keeps the session alive, signs every change the way the router's
+own page does, and returns clean JSON to the page.
+
+Only the Python standard library is used. Run:  python server.py
+"""
+import argparse
+import hashlib
+import http.client
+import http.server
+import json
+import mimetypes
+import os
+import re
+import secrets
+import socket
+import ssl
+import sys
+import threading
+import time
+import urllib.parse
+import webbrowser
+from xml.etree import ElementTree as ET
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+WEB_DIR = os.path.join(HERE, "web")
+PIN_FILE = os.path.join(HERE, "router_cert.pin")
+
+NAME_RE = re.compile(r"^[A-Za-z0-9_]{1,80}$")
+QUERY_RE = re.compile(r"^(\w{1,40}=[\w\-]{0,40}(&\w{1,40}=[\w\-]{0,40}){0,5})?$")
+ACTIONS = {"Apply", "Delete", "Restart", "Reset"}
+SKIP_LUAS = re.compile(r"Query_AccessDevice|Prevent|Upgrade_Query|Diagnosis\w*Req|queryDir|template_token")
+BROWSER_IDLE_LOGOUT = 30 * 60   # log the router out after 30 min with no page open
+KEEPALIVE_EVERY = 45            # seconds
+
+
+def enc(v):
+    """Same as JavaScript encodeURIComponent."""
+    return urllib.parse.quote(str(v), safe="-_.!~*'()")
+
+
+def dec_js_string(s):
+    return re.sub(r"\\x([0-9a-fA-F]{2})", lambda m: chr(int(m.group(1), 16)), s)
+
+
+class RouterError(Exception):
+    pass
+
+
+class SessionLost(RouterError):
+    pass
+
+
+class Router:
+    def __init__(self, host, port=443):
+        self.host, self.port = host, port
+        self.cookies = {}
+        self.lock = threading.RLock()
+        self.logged_in = False
+        self.user = ""
+        self.ctx = ssl.create_default_context()
+        # The router ships a self-signed certificate. Instead of trusting
+        # anything, we remember its fingerprint the first time (like SSH)
+        # and refuse to talk if it ever changes.
+        self.ctx.check_hostname = False
+        self.ctx.verify_mode = ssl.CERT_NONE
+        self.pin = None
+        if os.path.exists(PIN_FILE):
+            with open(PIN_FILE, encoding="utf-8") as f:
+                self.pin = f.read().strip() or None
+
+    # ---------- low level ----------
+    def _conn(self):
+        c = http.client.HTTPSConnection(self.host, self.port, context=self.ctx, timeout=25)
+        c.connect()
+        fp = hashlib.sha256(c.sock.getpeercert(binary_form=True)).hexdigest()
+        if self.pin is None:
+            self.pin = fp
+            with open(PIN_FILE, "w", encoding="utf-8") as f:
+                f.write(fp)
+        elif fp != self.pin:
+            c.close()
+            raise RouterError(
+                "شهادة الراوتر اتغيرت عن أول مرة. لو انت غيرت الراوتر أو عملت له ريست، "
+                "امسح ملف router_cert.pin وشغل السيرفر تاني.")
+        return c
+
+    def _req(self, method, path, body=None, headers=None):
+        h = {
+            "User-Agent": "Mozilla/5.0 (RouterPanel)",
+            "Accept": "*/*",
+            "Referer": f"https://{self.host}/",
+        }
+        if self.cookies:
+            h["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
+        if headers:
+            h.update(headers)
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        c = self._conn()
+        try:
+            c.request(method, path, body=body, headers=h)
+            r = c.getresponse()
+            data = r.read()
+            for k, v in r.getheaders():
+                if k.lower() == "set-cookie":
+                    kv = v.split(";", 1)[0]
+                    if "=" in kv:
+                        n, val = kv.split("=", 1)
+                        self.cookies[n.strip()] = val.strip()
+            return r.status, data.decode("utf-8", "replace"), dict((k.lower(), v) for k, v in r.getheaders())
+        finally:
+            c.close()
+
+    @staticmethod
+    def _ms():
+        return str(int(time.time() * 1000))
+
+    @staticmethod
+    def parse_xml(text):
+        res = {"status": "", "errType": "", "errParam": "", "objs": {}}
+        try:
+            root = ET.fromstring(text)
+        except ET.ParseError:
+            res["status"] = "BAD_RESPONSE"
+            res["raw"] = text[:300]
+            return res
+        for child in root:
+            tag = child.tag
+            if tag == "IF_ERRORSTR":
+                res["status"] = (child.text or "").strip()
+            elif tag == "IF_ERRORTYPE":
+                res["errType"] = (child.text or "").strip()
+            elif tag == "IF_ERRORPARAM":
+                res["errParam"] = (child.text or "").strip()
+            elif tag.startswith("IF_"):
+                continue
+            else:
+                items = []
+                for inst in child.findall("Instance"):
+                    o, key = {}, None
+                    for e in inst:
+                        if e.tag == "ParaName":
+                            key = e.text or ""
+                        elif e.tag == "ParaValue" and key is not None:
+                            o[key] = e.text or ""
+                            key = None
+                    items.append(o)
+                res["objs"][tag] = items
+        return res
+
+    # ---------- router operations (call with self.lock held) ----------
+    def load_page(self, page):
+        if not NAME_RE.match(page):
+            raise RouterError("bad page name")
+        st, html, _ = self._req(
+            "GET", f"/getpage.lua?pid=123&nextpage={page}_t.lp&Menu3Location=0&_={self._ms()}",
+            headers={"X-Requested-With": "XMLHttpRequest"})
+        m = re.search(r"_sessionTmpToken\s*=\s*[\"']([^\"']*)[\"']", html)
+        if not m or "Frm_Username" in html:
+            self.logged_in = False
+            raise SessionLost("انتهت جلسة الراوتر")
+        return dec_js_string(m.group(1)), html
+
+    def get_lua(self, name):
+        # name may carry a fixed query, e.g. "Internet_Internet?TypeUplink=1&pageType=1"
+        base, _, query = name.partition("?")
+        if not NAME_RE.match(base) or not QUERY_RE.match(query):
+            raise RouterError("bad lua name")
+        q = (query + "&") if query else ""
+        st, text, _ = self._req("GET", f"/common_page/{base}_lua.lua?{q}_={self._ms()}",
+                                headers={"X-Requested-With": "XMLHttpRequest"})
+        res = self.parse_xml(text)
+        if res["status"] == "SessionTimeout":
+            # data endpoints only answer for the page that was loaded last;
+            # a timeout right after loading the page means the session is gone.
+            raise SessionLost("انتهت جلسة الراوتر")
+        return res
+
+    def read(self, page, names=None):
+        with self.lock:
+            token, html = self.load_page(page)
+            if not names:
+                names = []
+                for base, query in re.findall(r"common_page/(\w+?)_lua\.lua(\?[\w=&\-]*)?", html):
+                    query = query.lstrip("?")
+                    # keep only complete key=value pairs (drop ones the page fills in at runtime)
+                    pairs = [p for p in query.split("&") if re.match(r"^\w+=[\w\-]+$", p)]
+                    n = base + ("?" + "&".join(pairs) if pairs else "")
+                    if n not in names and not SKIP_LUAS.search(base):
+                        names.append(n)
+            out = {}
+            for n in names:
+                try:
+                    out[n] = self.get_lua(n)
+                except SessionLost:
+                    raise
+                except Exception as e:  # one broken endpoint shouldn't break the page
+                    out[n] = {"status": "ERROR", "error": str(e), "objs": {}}
+            return out
+
+    def write(self, page, name, action, fields):
+        if action not in ACTIONS:
+            raise RouterError("bad action")
+        base, _, query = name.partition("?")
+        if not NAME_RE.match(base) or not QUERY_RE.match(query):
+            raise RouterError("bad lua name")
+        url = f"/common_page/{base}_lua.lua" + (("?" + query) if query else "")
+        with self.lock:
+            token, _ = self.load_page(page)
+            parts = ["IF_ACTION=" + action]
+            for k, v in fields:
+                if not re.match(r"^[A-Za-z0-9_:\-]{1,80}$", str(k)):
+                    raise RouterError("bad field name: %s" % k)
+                parts.append(f"{k}={enc(v)}")
+            parts.append("_sessionTOKEN=" + token)
+            body = "&".join(parts)
+            headers = {
+                "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+                "X-Requested-With": "XMLHttpRequest",
+                "Check": hashlib.sha256(body.encode("utf-8")).hexdigest(),
+            }
+            try:
+                st, text, _ = self._req("POST", url, body=body, headers=headers)
+            except (OSError, http.client.HTTPException):
+                if action in ("Restart", "Reset"):
+                    self.logged_in = False
+                    return {"status": "SUCC", "note": "rebooting", "objs": {}}
+                raise
+            res = self.parse_xml(text)
+            if res["status"] == "SessionTimeout":
+                self.logged_in = False
+                raise SessionLost("انتهت جلسة الراوتر")
+            if action in ("Restart", "Reset"):
+                self.logged_in = False
+            return res
+
+    def login(self, user, password):
+        with self.lock:
+            self.cookies = {}
+            self.logged_in = False
+            st, html, _ = self._req("GET", "/")
+            m = re.search(r'addParameter\("_sessionTOKEN",\s*"([^"]+)"\)', html)
+            if not m:
+                raise RouterError("مش لاقي صفحة الدخول بتاعة الراوتر")
+            login_token = m.group(1)
+            st, xml, _ = self._req("GET", "/function_module/login_module/login_page/logintoken_lua.lua",
+                                   headers={"X-Requested-With": "XMLHttpRequest"})
+            try:
+                rnd = "".join(ET.fromstring(xml).itertext()).strip()
+            except ET.ParseError:
+                rnd = re.sub(r"<[^>]+>", "", xml).strip()
+            pw_hash = hashlib.sha256((password + rnd).encode("utf-8")).hexdigest()
+            body = urllib.parse.urlencode([
+                ("Username", user), ("Password", pw_hash),
+                ("action", "login"), ("_sessionTOKEN", login_token)])
+            self._req("POST", "/", body=body, headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Origin": f"https://{self.host}"})
+            st, html, _ = self._req("GET", "/")
+            if "Frm_Username" in html:
+                err = re.search(r'var login_err_msg = "([^"]*)"', html)
+                lock_t = re.search(r'DiaplayLockTime = "(\d+)"', html)
+                msg = (err.group(1) if err else "") or "اسم المستخدم أو كلمة السر غلط"
+                if lock_t and int(lock_t.group(1)) > 0:
+                    msg += f" (الراوتر قافل الدخول لمدة {lock_t.group(1)} ثانية)"
+                raise RouterError(msg)
+            self.logged_in = True
+            self.user = user
+            return True
+
+    def logout(self):
+        with self.lock:
+            try:
+                if self.logged_in:
+                    st, html, _ = self._req("GET", "/")
+                    m = re.search(r"_sessionTmpToken\s*=\s*[\"']([^\"']*)[\"']", html)
+                    if m and "Frm_Username" not in html:
+                        tok = dec_js_string(m.group(1))
+                        self._req("GET", f"/common_page/template_token_check.lua?sessToken={tok}")
+                        self._req("POST", "/", body=f"IF_LogOff=1&sess_token={tok}", headers={
+                            "Content-Type": "application/x-www-form-urlencoded"})
+            except Exception:
+                pass
+            finally:
+                self.logged_in = False
+                self.cookies = {}
+
+    def keepalive(self):
+        with self.lock:
+            if self.logged_in:
+                try:
+                    self.load_page("ManagDiag_LoginTimeout")
+                except Exception:
+                    self.logged_in = False
+
+
+ROUTER = None
+DEBUG = False
+SESSIONS = {}           # browser session id -> last seen
+SESS_LOCK = threading.Lock()
+
+
+STATE_FILE = os.path.join(HERE, ".session.json")
+
+
+def save_state():
+    """Remember the router session so restarting the server doesn't force a new login."""
+    try:
+        if ROUTER.logged_in:
+            with SESS_LOCK:
+                data = {"cookies": ROUTER.cookies, "user": ROUTER.user, "sids": list(SESSIONS)}
+            with open(STATE_FILE, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+        elif os.path.exists(STATE_FILE):
+            os.remove(STATE_FILE)
+    except OSError:
+        pass
+
+
+def load_state():
+    try:
+        with open(STATE_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return
+    ROUTER.cookies = data.get("cookies") or {}
+    ROUTER.user = data.get("user") or ""
+    ROUTER.logged_in = True
+    ROUTER.keepalive()          # sets logged_in False if the router forgot us
+    if ROUTER.logged_in:
+        with SESS_LOCK:
+            for s in data.get("sids") or []:
+                SESSIONS[s] = time.time()
+    else:
+        ROUTER.cookies = {}
+        save_state()
+
+
+def touch_session(sid):
+    with SESS_LOCK:
+        if sid in SESSIONS:
+            SESSIONS[sid] = time.time()
+            return True
+        return False
+
+
+def keepalive_loop():
+    while True:
+        time.sleep(KEEPALIVE_EVERY)
+        with SESS_LOCK:
+            last = max(SESSIONS.values()) if SESSIONS else 0
+        if ROUTER.logged_in:
+            if time.time() - last > BROWSER_IDLE_LOGOUT:
+                ROUTER.logout()
+                with SESS_LOCK:
+                    SESSIONS.clear()
+            else:
+                ROUTER.keepalive()
+            save_state()
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    server_version = "RouterPanel/1.0"
+
+    def log_message(self, fmt, *args):
+        pass
+
+    # ---------- helpers ----------
+    def _sid(self):
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            if "=" in part:
+                k, v = part.strip().split("=", 1)
+                if k == "rp_sid":
+                    return v
+        return None
+
+    def _json(self, code, obj, extra_headers=None):
+        data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (extra_headers or {}).items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _body(self):
+        if "application/json" not in (self.headers.get("Content-Type") or ""):
+            raise RouterError("bad content type")
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > 200_000:
+            raise RouterError("request too large")
+        return json.loads(self.rfile.read(n) or b"{}")
+
+    # ---------- static files ----------
+    def do_GET(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path.startswith("/api/"):
+            return self._json(405, {"error": "use POST"})
+        if path == "/":
+            path = "/index.html"
+        full = os.path.realpath(os.path.join(WEB_DIR, path.lstrip("/")))
+        if not full.startswith(os.path.realpath(WEB_DIR)) or not os.path.isfile(full):
+            self.send_error(404)
+            return
+        ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype in ("application/javascript",):
+            ctype += "; charset=utf-8"
+        with open(full, "rb") as f:
+            data = f.read()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    # ---------- API ----------
+    def do_POST(self):
+        path = urllib.parse.urlparse(self.path).path
+        try:
+            body = self._body()
+            if path == "/api/status":
+                ok = touch_session(self._sid() or "") and ROUTER.logged_in
+                port = self.server.server_address[1]
+                links = {}
+                if ok and self.server.server_address[0] != "127.0.0.1":
+                    lan, ts = local_ip(ROUTER.host), tailscale_ip()
+                    if lan:
+                        links["lan"] = f"http://{lan}:{port}"
+                    if ts:
+                        links["tailscale"] = f"http://{ts}:{port}"
+                return self._json(200, {"loggedIn": ok, "user": ROUTER.user if ok else "",
+                                        "router": ROUTER.host, "links": links})
+
+            if path == "/api/login":
+                user = str(body.get("username") or "").strip()
+                pw = str(body.get("password") or "")
+                if not user or not pw:
+                    return self._json(400, {"error": "اكتب اسم المستخدم وكلمة السر"})
+                ROUTER.login(user, pw)
+                sid = secrets.token_urlsafe(24)
+                with SESS_LOCK:
+                    SESSIONS.clear()
+                    SESSIONS[sid] = time.time()
+                save_state()
+                return self._json(200, {"ok": True, "user": user}, {
+                    "Set-Cookie": f"rp_sid={sid}; Path=/; HttpOnly; SameSite=Strict"})
+
+            # everything below needs a signed-in browser
+            if not touch_session(self._sid() or "") or not ROUTER.logged_in:
+                return self._json(401, {"error": "login"})
+
+            if path == "/api/logout":
+                ROUTER.logout()
+                with SESS_LOCK:
+                    SESSIONS.clear()
+                save_state()
+                return self._json(200, {"ok": True}, {"Set-Cookie": "rp_sid=; Path=/; Max-Age=0"})
+
+            if path == "/api/read":
+                page = str(body.get("page") or "")
+                luas = body.get("luas") or None
+                if luas is not None:
+                    luas = [str(x) for x in luas]
+                return self._json(200, {"luas": ROUTER.read(page, luas)})
+
+            if path == "/api/debug/page" and DEBUG:
+                # developer helper (only with --debug): the router's own HTML for a page
+                with ROUTER.lock:
+                    _, html = ROUTER.load_page(str(body.get("page") or ""))
+                html = re.sub(r"(_sessionTmpToken\s*=\s*[\"'])[^\"']*", r"\1REDACTED", html)
+                return self._json(200, {"html": html})
+
+            if path == "/api/write":
+                page = str(body.get("page") or "")
+                lua = str(body.get("lua") or "")
+                action = str(body.get("action") or "Apply")
+                fields = [(str(k), "" if v is None else str(v)) for k, v in (body.get("fields") or [])]
+                res = ROUTER.write(page, lua, action, fields)
+                if res.get("status") != "SUCC":
+                    return self._json(200, {"ok": False, "error": res.get("status") or "فشل",
+                                            "errParam": res.get("errParam", ""), "result": res})
+                return self._json(200, {"ok": True, "result": res})
+
+            return self._json(404, {"error": "not found"})
+        except SessionLost:
+            with SESS_LOCK:
+                SESSIONS.clear()
+            return self._json(401, {"error": "login", "message": "انتهت جلسة الراوتر، سجل دخول تاني"})
+        except RouterError as e:
+            return self._json(400, {"error": str(e)})
+        except (OSError, http.client.HTTPException) as e:
+            return self._json(502, {"error": "مش قادر أوصل للراوتر: %s" % e})
+        except Exception as e:
+            return self._json(500, {"error": "خطأ: %s" % e})
+
+
+def local_ip(router_host):
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect((router_host, 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except OSError:
+        return None
+
+
+def tailscale_ip():
+    """Tailscale gives every device an address in 100.64.0.0/10."""
+    ips = set()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ips.add(info[4][0])
+    except OSError:
+        pass
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("100.100.100.100", 80))   # Tailscale's own resolver address
+        ips.add(s.getsockname()[0])
+        s.close()
+    except OSError:
+        pass
+    for ip in ips:
+        a, b = (int(x) for x in ip.split(".")[:2])
+        if a == 100 and 64 <= b <= 127:
+            return ip
+    return None
+
+
+def main():
+    global ROUTER
+    ap = argparse.ArgumentParser(description="Easy Router Panel")
+    ap.add_argument("--router", default=os.environ.get("ROUTER_HOST", "192.168.1.1"), help="router address")
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PANEL_PORT", "8080")))
+    ap.add_argument("--local-only", action="store_true", help="only this PC can open the panel")
+    ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--debug", action="store_true", help=argparse.SUPPRESS)
+    a = ap.parse_args()
+
+    global DEBUG
+    DEBUG = a.debug
+    ROUTER = Router(a.router)
+    bind = "127.0.0.1" if a.local_only else "0.0.0.0"
+    srv = http.server.ThreadingHTTPServer((bind, a.port), Handler)
+    try:
+        load_state()
+    except Exception:
+        ROUTER.logged_in = False
+    threading.Thread(target=keepalive_loop, daemon=True).start()
+
+    url = f"http://localhost:{a.port}"
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    print("=" * 52)
+    print("  Router Panel is running  |  اللوحة شغالة")
+    print(f"  On this PC:   {url}")
+    ip = local_ip(a.router)
+    if ip and not a.local_only:
+        print(f"  Phone at home (same Wi-Fi):  http://{ip}:{a.port}")
+        ts = tailscale_ip()
+        if ts:
+            print(f"  Phone ANYWHERE (Tailscale):  http://{ts}:{a.port}")
+        else:
+            print("  Phone anywhere: install Tailscale (see README)")
+    print("  Close this window to stop  |  اقفل الشباك عشان توقفها")
+    print("=" * 52)
+    if not a.no_browser:
+        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

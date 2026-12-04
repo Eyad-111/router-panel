@@ -1,0 +1,5 @@
+# local, per-machine files — never upload these
+.session.json
+router_cert.pin
+__pycache__/
+*.pyc
