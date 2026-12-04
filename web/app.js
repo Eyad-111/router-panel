@@ -1705,7 +1705,7 @@ SIMPLE.system = async (main) => {
         h("p", null, "النوع: ", h("b", null, DRV.name)),
         h("p", null, "العنوان: ", h("span", { class: "mono" }, location.host)),
         h("div", { class: "note info" }, "الراوتر ده مدعوم في اللوحة بالأساسيات بس. باقي الإعدادات من صفحة الراوتر الأصلية."),
-        DRV.beta ? h("div", { class: "note", style: "margin-top:10px" }, "الدعم ده لسه تجريبي ومتجربش على راوتر حقيقي من النوع ده. لو حاجة مشتغلتش، ابعت صورة الرسالة لصاحب اللوحة.") : null),
+        DRV.beta ? h("div", { class: "note", style: "margin-top:10px" }, "الدعم ده لسه تجريبي ومتجربش على راوتر حقيقي من النوع ده. لو حاجة مشتغلتش، ابعت صورة الرسالة في صفحة الاقتراحات على GitHub.") : null),
       h("div", { class: "card" }, h("h3", null, "🛠️ أدوات"),
         h("div", { class: "quick-links" },
           DRV.reboot ? h("button", { class: "btn danger-ghost", onclick: (e) => simpleReboot(e.currentTarget) }, "🔄 إعادة تشغيل الراوتر") : null,

@@ -2,7 +2,11 @@
  * الصفحة بتبقى على عنوان الراوتر، فاللوحة تقدر تكلمه مباشرة من غير أي برنامج على الكمبيوتر.
  * Loaded by the bookmarklet on the router's own page (e.g. https://192.168.1.1). */
 (function () {
-  var BASE = "https://eyad-111.github.io/router-panel/web/";
+  // The folder this script was loaded from, so the panel comes from wherever the bookmark points.
+  var me = document.currentScript;
+  var BASE = me && /\/inject\.js(\?|$)/.test(me.src) ? me.src.replace(/inject\.js.*$/, "") : "https://su2sxw2.github.io/router-panel/web/";
+  var gh = BASE.match(/^https:\/\/([\w-]+)\.github\.io\/([\w.-]+)\//);
+  var ISSUES = gh ? "https://github.com/" + gh[1] + "/" + gh[2] + "/issues" : "";
   if (window.__rpLoading) return;
   if (!/^https?:$/.test(location.protocol) || /(^|\.)github\.io$/.test(location.hostname)) {
     alert("افتح صفحة الراوتر الأول (مثلًا 192.168.1.1)، وبعدين دوس على علامة اللوحة وانت عليها.");
@@ -92,7 +96,7 @@
     line("📶 لوحة الراوتر", "font-weight:800;font-size:20px;margin-bottom:8px;color:#8e96d6");
     line(name ? "الراوتر ده (" + name + ") اللوحة لسه مش بتدعمه." : "الراوتر ده اللوحة لسه مش بتدعمه.", "font-weight:700;margin-bottom:8px");
     line("اللوحة شغالة دلوقتي مع ZTE H188A وH168N (WE وفودافون وأورنج واتصالات)، وبشكل تجريبي مع Huawei HG630 وHG633 وDG8045 وراوترات الفايبر HG8145V5. موديلات زي ZTE H108N وTP-Link VN020 لسه مش مدعومة.", "margin-bottom:8px");
-    line("عايز الراوتر ده يتضاف؟ دوس \"انسخ معلومات الراوتر\" وابعتها لصاحب اللوحة. المعلومات دي عن شكل صفحة الراوتر بس، مفيهاش أي باسورد.", "color:#868c9b;font-size:14px;margin-bottom:12px");
+    line("عايز الراوتر ده يتضاف؟ دوس \"انسخ معلومات الراوتر\" وابعتها" + (ISSUES ? " في صفحة الاقتراحات على GitHub" : "") + ". المعلومات دي عن شكل صفحة الراوتر بس، مفيهاش أي باسورد.", "color:#868c9b;font-size:14px;margin-bottom:12px");
     var box = document.createElement("textarea");
     box.readOnly = true; box.value = routerInfo(name);
     box.style.cssText = "display:none;width:100%;height:120px;direction:ltr;font:12px ui-monospace,Consolas,monospace;border:1px solid #232733;border-radius:10px;padding:8px;background:#0c0e13;color:#c9ccd6;margin-bottom:10px;";
@@ -108,6 +112,13 @@
       copy.textContent = ok ? "✓ اتنسخت، ابعتها" : "حدد الكلام اللي فوق وانسخه";
     };
     card.appendChild(copy);
+    if (ISSUES) {
+      var send = document.createElement("a");
+      send.href = ISSUES + "/new"; send.target = "_blank"; send.rel = "noopener";
+      send.textContent = "ابعتها على GitHub ↗";
+      send.style.cssText = "display:block;text-align:center;padding:10px;border:1px solid #2c3140;border-radius:12px;color:#8e96d6;font-size:15px;font-weight:700;text-decoration:none;margin-bottom:8px;";
+      card.appendChild(send);
+    }
     var btn = document.createElement("button");
     btn.textContent = "تمام";
     btn.style.cssText = "width:100%;padding:12px;border:0;border-radius:12px;background:#474e8f;color:#fff;font-size:17px;font-weight:700;cursor:pointer;";
