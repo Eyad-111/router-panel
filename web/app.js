@@ -1616,7 +1616,7 @@ SIMPLE.home = async (main) => {
           h("a", { class: "btn", href: "#devices" }, "📱 الأجهزة المتصلة"),
           DRV.wifi ? h("a", { class: "btn", href: "#wifi" }, DRV.setWifi ? "🔑 غيّر باسورد الواي فاي" : "🔑 اعرف باسورد الواي فاي") : null,
           DRV.reboot ? h("button", { class: "btn danger-ghost", onclick: (e) => simpleReboot(e.currentTarget) }, "🔄 إعادة تشغيل الراوتر") : null,
-          h("button", { class: "btn", onclick: () => location.reload() }, "↩️ صفحة الراوتر الأصلية"))))
+          h("button", { class: "btn", onclick: leaveToRouter }, "↩️ صفحة الراوتر الأصلية"))))
   );
 };
 
@@ -1709,7 +1709,7 @@ SIMPLE.system = async (main) => {
       h("div", { class: "card" }, h("h3", null, "🛠️ أدوات"),
         h("div", { class: "quick-links" },
           DRV.reboot ? h("button", { class: "btn danger-ghost", onclick: (e) => simpleReboot(e.currentTarget) }, "🔄 إعادة تشغيل الراوتر") : null,
-          h("button", { class: "btn", onclick: () => location.reload() }, "↩️ افتح صفحة الراوتر الأصلية"))))
+          h("button", { class: "btn", onclick: leaveToRouter }, "↩️ افتح صفحة الراوتر الأصلية"))))
   );
 };
 
@@ -1748,6 +1748,24 @@ window.addEventListener("hashchange", () => { if (!$("#app").classList.contains(
 
 if (HOSTED && !VIA_PHONE_LINK) $("#hostedHint").classList.remove("hidden");
 if (DIRECT) { $("#routerBox").classList.add("hidden"); $("#lRouter").value = location.host; document.title = "لوحة الراوتر"; }
+/* Refresh lock: the panel lives inside the router's page, so a real reload brings the router's own page back.
+ * F5 / Ctrl+R only refresh the panel's data, pull-to-refresh is off, and any other reload asks first. */
+if (DIRECT) {
+  document.documentElement.style.overscrollBehaviorY = "none";
+  document.body.style.overscrollBehaviorY = "none";
+  window.addEventListener("keydown", (e) => {
+    const k = (e.key || "").toLowerCase();
+    if (k === "f5" || ((e.ctrlKey || e.metaKey) && k === "r")) {
+      e.preventDefault();
+      if (!$("#app").classList.contains("hidden")) { route(); toast("⟳ اتحدثت"); }
+    }
+  }, true);
+  window.addEventListener("beforeunload", (e) => {
+    if (window.__rpLeave) return;
+    e.preventDefault(); e.returnValue = "";
+  });
+}
+function leaveToRouter() { window.__rpLeave = true; location.reload(); }
 if (DIRECT && FAMILY !== "zte" && DRIVERS[FAMILY]) {
   DRV = DRIVERS[FAMILY];
   for (const k of Object.keys(VIEWS)) delete VIEWS[k];
