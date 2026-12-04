@@ -286,6 +286,10 @@ const Direct = (() => {
     if (action === "Restart" || action === "Reset") loggedIn = false;
     return res;
   });
+  // the router lets one admin in at a time
+  const BUSY = "Another user is configuring";
+  const BUSY_MSG = "الراوتر بيسمح لحد واحد بس يبقى داخل، وفيه جهاز تاني داخل دلوقتي (أو جلسة قديمة لسه مفتوحة). " +
+    "اعمل خروج من صفحة الراوتر أو اللوحة على الجهاز التاني، أو استنى 5 دقايق لحد ما الراوتر يقفل الجلسة القديمة لوحده، وبعدين جرب تاني.";
   // short description of a page we did not expect (title, size, first words), to diagnose other models
   function pageInfo(html) {
     const ent = (s) => s.replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n)).replace(/&nbsp;/g, " ");
@@ -293,17 +297,20 @@ const Direct = (() => {
     const text = ent(html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
     return `${title} · ${html.length} · ${text.slice(0, 140)}`;
   }
+  // Log off the session this browser holds. The home page carries the header's token and the
+  // embedded sub-page's token; the router's own LogOff() uses the last one, so try them from the end.
+  async function logOff(html) {
+    const toks = [...new Set([...html.matchAll(new RegExp(TMP_RE.source, "g"))].map((m) => dec(m[1])))].reverse();
+    let tok = toks[0] || "";
+    for (const t of toks) {
+      const chk = await req("GET", `/common_page/template_token_check.lua?sessToken=${encodeURIComponent(t)}`, undefined, XHR);
+      const r = chk.match(/<CHECK_RESULT>([^<]*)/);
+      if (r && r[1] === "SUCC") { tok = t; break; }
+    }
+    await req("POST", "/", `IF_LogOff=1&sess_token=${encodeURIComponent(tok)}`, { "Content-Type": FORM });
+  }
   async function logOffStale(html) {
-    try {
-      const t = html.match(TMP_RE);
-      if (t) {
-        const tok = encodeURIComponent(dec(t[1]));
-        await req("GET", `/common_page/template_token_check.lua?sessToken=${tok}`);
-        await req("POST", "/", `IF_LogOff=1&sess_token=${tok}`, { "Content-Type": FORM });
-      } else {
-        await req("POST", "/", "IF_LogOff=1", { "Content-Type": FORM });
-      }
-    } catch (e) { /* best effort */ }
+    try { await logOff(html); } catch (e) { /* best effort */ }
   }
   const login = (u, pw) => locked(async () => {
     loggedIn = false;
@@ -314,6 +321,7 @@ const Direct = (() => {
       // a stale session (e.g. kicked out when another device signed in): log it off and look again
       await logOffStale(html);
       html = await req("GET", "/");
+      if (html.includes(BUSY)) throw new RouterErr(BUSY_MSG);
       if (!html.includes("Frm_Username")) {
         throw new RouterErr("الراوتر مرجعش صفحة الدخول. لو صفحة الراوتر أو اللوحة مفتوحة على جهاز تاني، اعمل خروج منها، واقفل التابة دي وافتح صفحة الراوتر من جديد وجرب تاني. " +
           "لو فضلت المشكلة، ابعت صورة الرسالة دي. (" + pageInfo(html) + ")");
@@ -327,6 +335,7 @@ const Direct = (() => {
     if (m) f.append("_sessionTOKEN", m[1]);
     await req("POST", "/", f.toString(), { "Content-Type": FORM });
     html = await req("GET", "/");
+    if (html.includes(BUSY)) { await logOffStale(html); throw new RouterErr(BUSY_MSG); }
     if (html.includes("Frm_Username")) {
       const err = html.match(/var login_err_msg = "([^"]*)"/);
       const lock = html.match(/DiaplayLockTime = "(\d+)"/);
@@ -339,12 +348,7 @@ const Direct = (() => {
   const logout = () => locked(async () => {
     try {
       const html = await req("GET", "/");
-      const m = html.match(TMP_RE);
-      if (m && !html.includes("Frm_Username")) {
-        const tok = encodeURIComponent(dec(m[1]));
-        await req("GET", `/common_page/template_token_check.lua?sessToken=${tok}`);
-        await req("POST", "/", `IF_LogOff=1&sess_token=${tok}`, { "Content-Type": FORM });
-      }
+      if (TMP_RE.test(html) && !html.includes("Frm_Username")) await logOff(html);
     } finally { loggedIn = false; }
   });
   const check = () => locked(async () => {
