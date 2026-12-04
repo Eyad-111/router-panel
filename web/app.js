@@ -1051,6 +1051,7 @@ if (HOSTED) $("#hostedHint").classList.remove("hidden");
     clearTimeout(waitTimer);
     const j = await r.json();
     if (!j.loggedIn) setToken("");
+    $("#verHint").textContent = "نسخة البرنامج على الكمبيوتر: " + (j.version || "قديمة (قبل 1.4)");
     if (j.router) {
       $("#routerPill").textContent = "الراوتر " + j.router;
       $("#lRouter").value = j.router; $("#routerShow").textContent = j.router;
