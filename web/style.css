@@ -251,6 +251,9 @@ label > input, label > select, label > .pw { margin-top: 5px; }
 .btn-glow:disabled::before {
   content: ""; width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid rgba(255,255,255,.35); border-top-color: #fff; animation: spin .7s linear infinite;
 }
+.user-hint { margin: -8px 4px 0; font-size: 11.5px; color: var(--muted); text-align: right; direction: rtl; }
+.user-hint span { display: inline-block; margin-inline-start: 8px; }
+.user-hint bdi { color: var(--text); font-weight: 700; }
 .secure { display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--muted); font-size: 12.5px; font-weight: 600; }
 .secure svg { width: 15px; height: 15px; color: var(--ok); }
 .login .hint { text-align: center; font-size: 12px; }
@@ -327,6 +330,7 @@ label > input, label > select, label > .pw { margin-top: 5px; }
   background: var(--surface-2); border: 1px solid var(--border); font-size: 13px; font-weight: 700; color: var(--muted);
 }
 .scrim { display: none; }
+.simple .side .full-only { display: none; }
 
 .main { margin-top: var(--top-h); margin-right: var(--side-w); padding: 28px 30px 40px; max-width: calc(1160px + var(--side-w)); }
 .page-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }

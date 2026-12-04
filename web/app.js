@@ -417,8 +417,51 @@ const Direct = (() => {
   };
 })();
 
+/* ---------- other router families (bookmark mode only) ----------
+ * inject.js looks at the router's page and sets window.RP_FAMILY. "zte" (ZXHN H188A/H168N v3) uses the
+ * full panel above; every other family gets a driver with a small common set of actions and the simple views. */
+const FAMILY = DIRECT ? String(window.RP_FAMILY || "zte") : "zte";
+const DRIVERS = {};
+let DRV = null;
+class DrvLost extends Error {}
+let dchain = Promise.resolve();
+const dlock = (fn) => { const p = dchain.then(fn, fn); dchain = p.catch(() => {}); return p; };
+// every driver call goes through here: one request at a time, and a lost session sends you to the login screen
+async function dcall(fn) {
+  try { return await dlock(fn); }
+  catch (e) {
+    if (e instanceof DrvLost) { showLogin("انتهت جلسة الراوتر، سجل دخول تاني"); throw new Error("login"); }
+    throw e;
+  }
+}
+// small HTTP helper for drivers: same-origin, no cache
+async function rq(method, path, body, headers) {
+  const r = await fetch(path, { method, body, headers: headers || {}, credentials: "same-origin", cache: "no-store" });
+  const text = await r.text();
+  return { status: r.status, text, url: r.url, headers: r.headers };
+}
+async function drvFetch(path, b) {
+  let st = 200, j;
+  try {
+    if (path === "status") {
+      const ok = await dlock(() => DRV.check()).catch(() => false);
+      j = { loggedIn: ok, router: location.host, links: {}, version: "direct" };
+    } else if (path === "login") {
+      const u = String(b.username || "").trim(), pw = String(b.password || "");
+      if (!u || !pw) { st = 400; j = { error: "اكتب اسم المستخدم وكلمة السر" }; }
+      else { await dlock(() => DRV.login(u, pw)); j = { ok: true, user: u, token: "" }; }
+    } else if (path === "logout") {
+      await dlock(() => DRV.logout()).catch(() => {}); j = { ok: true };
+    } else { st = 404; j = { error: "not found" }; }
+  } catch (e) {
+    st = e instanceof DrvLost ? 401 : 400;
+    j = { error: e instanceof DrvLost ? "login" : (e.message || String(e)) };
+  }
+  return new Response(JSON.stringify(j), { status: st, headers: { "Content-Type": "application/json" } });
+}
+
 function apiFetch(path, body) {
-  if (DIRECT) return Direct.fetch(path, body);
+  if (DIRECT) return DRV ? drvFetch(path, body) : Direct.fetch(path, body);
   const headers = { "Content-Type": "application/json" };
   if (TOKEN) headers["X-Panel-Token"] = TOKEN;
   return fetch(API + "/api/" + path, { method: "POST", headers, body: JSON.stringify(body || {}) });
@@ -1324,6 +1367,352 @@ function smartForm({ page, lua, inst, order, hide = [], deletable = false, isNew
   return h("div", null, grid, h("div", { class: "form-actions" }, save, del));
 }
 
+/* ================= drivers ================= */
+const MAC_RE = /^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i;
+const IP_RE = /^(\d{1,3}\.){3}\d{1,3}$/;
+const hexToB64 = (hex) => btoa(String.fromCharCode(...hex.match(/../g).map((x) => parseInt(x, 16))));
+// first value whose key matches re (case-insensitive), searching nested objects/arrays
+function pick(o, re) {
+  if (!o || typeof o !== "object") return undefined;
+  for (const [k, v] of Object.entries(o)) if (re.test(k) && v !== "" && v !== null && typeof v !== "object") return v;
+  for (const v of Object.values(o)) if (v && typeof v === "object") { const r = pick(v, re); if (r !== undefined) return r; }
+  return undefined;
+}
+const truthy = (v) => v === true || v === 1 || /^(1|true|on|enable|enabled|up|connected)$/i.test(String(v));
+
+/* Huawei "HomeGateway" (HG630 V2, HG633, DG8045, HG659, HG8245 new firmware): JSON under /api/, CSRF tokens in
+ * <meta name="csrf_param"/"csrf_token">, answers wrapped as while(1); /*{...}*\/.
+ * Confirmed from open source: login hash and HostInfo. Status/WiFi read and reboot follow the family's usual paths
+ * and fail gracefully if a firmware differs. Changing WiFi and blocking are left out until tested on a real one. */
+DRIVERS["huawei-hg"] = (() => {
+  let loginPath = null;
+  const JSONH = { "Content-Type": "application/json;charset=UTF-8", "X-Requested-With": "XMLHttpRequest" };
+  function parse(text) {
+    const t = text.trim().replace(/^while\s*\(\s*1\s*\)\s*;?\s*\/\*/, "").replace(/\*\/\s*$/, "").trim();
+    try { return JSON.parse(t); } catch { return null; }
+  }
+  async function csrf() {
+    for (const p of ["/html/index.html", "/"]) {
+      const r = await rq("GET", p);
+      const param = (r.text.match(/name=["']csrf_param["']\s+content=["']([^"']+)/i) || r.text.match(/content=["']([^"']+)["']\s+name=["']csrf_param/i) || [])[1];
+      const token = (r.text.match(/name=["']csrf_token["']\s+content=["']([^"']+)/i) || r.text.match(/content=["']([^"']+)["']\s+name=["']csrf_token/i) || [])[1];
+      if (param && token) return { csrf_param: param, csrf_token: token };
+    }
+    throw new Error("مش لاقي مفتاح الأمان في صفحة الراوتر. اقفل التابة وافتح صفحة الراوتر من جديد وجرب تاني.");
+  }
+  async function getJson(path) {
+    const r = await rq("GET", path, undefined, { "X-Requested-With": "XMLHttpRequest" });
+    if (r.status === 404) return { missing: true };
+    const j = parse(r.text);
+    if (j === null) {
+      if (/<html|<form/i.test(r.text)) throw new DrvLost();     // got the login page back
+      return { missing: true };
+    }
+    if (j && !Array.isArray(j) && (j.errcode === "1" || /login|session/i.test(String(j.errorCategory || "")))) throw new DrvLost();
+    return j;
+  }
+  async function post(path, data) {
+    const c = await csrf();
+    const r = await rq("POST", path, JSON.stringify({ csrf: c, data: data || {} }), JSONH);
+    return { status: r.status, json: parse(r.text) };
+  }
+  const ok = (j) => j && (j.errcode === 0 || j.errcode === "0" || /^ok$/i.test(String(j.errorCategory || "")));
+  const LOGIN_ERR = {
+    user_pass_err: "اسم المستخدم أو كلمة السر غلط",
+    Duplicate_login: "فيه حد تاني داخل على الراوتر دلوقتي. اعمل خروج من الجهاز التاني أو استنى 5 دقايق.",
+    Three_time_err: "دخلت باسورد غلط كذا مرة، والراوتر قافل الدخول شوية. استنى دقيقة وجرب تاني.",
+  };
+  return {
+    name: "Huawei (HG630 / HG633 / DG8045)",
+    beta: true,
+    async login(u, pw) {
+      const pwHex = sha256hex(pw);
+      const variants = [btoa(pwHex), hexToB64(pwHex)];       // base64 of the hex text (web UI), or of the raw bytes
+      const paths = loginPath ? [loginPath] : ["/api/system/user_login", "/api/user/login"];
+      let lastErr = "";
+      for (const variant of variants) {
+        for (const path of paths) {
+          const c = await csrf();
+          const hash = sha256hex(u + variant + c.csrf_param + c.csrf_token);
+          const r = await rq("POST", path, JSON.stringify({ csrf: c, data: { UserName: u, Password: hash } }), JSONH);
+          if (r.status === 404) continue;
+          const j = parse(r.text);
+          if (!j) continue;
+          loginPath = path;
+          if (ok(j)) return;
+          const cat = String(j.errorCategory || "");
+          lastErr = LOGIN_ERR[cat] || cat || ("errcode " + j.errcode);
+          if (cat !== "user_pass_err") throw new Error(lastErr);   // locked or busy: don't keep trying
+          break;   // wrong password with this hash style: try the other style once
+        }
+        if (!loginPath) break;
+      }
+      if (!loginPath) throw new Error("الراوتر ده رد بطريقة مختلفة على الدخول. دوس العلامة على صفحة الراوتر واختار \"انسخ معلومات الراوتر\" وابعتها.");
+      throw new Error(lastErr || "اسم المستخدم أو كلمة السر غلط");
+    },
+    async logout() {
+      for (const p of ["/api/system/user_logout", "/api/user/logout"]) {
+        const r = await post(p).catch(() => null);
+        if (r && r.status !== 404) return;
+      }
+    },
+    async check() {
+      try { const j = await getJson("/api/system/HostInfo"); return Array.isArray(j); } catch { return false; }
+    },
+    async status() {
+      const wan = await getJson("/api/ntwk/wan?type=active");
+      const dsl = await getJson("/api/ntwk/dslinfo").catch(() => ({}));
+      if (wan.missing && dsl.missing) return null;
+      const w = Array.isArray(wan) ? (wan.find((x) => truthy(pick(x, /connectionstatus|status/i))) || wan[0]) : wan;
+      return {
+        online: truthy(pick(w, /connectionstatus|^status$/i)),
+        ip: pick(w, /externalipaddress|ipv4addr|^ipaddress$/i) || "",
+        down: Number(pick(dsl, /down\w*curr\w*rate|downstreamcurrrate/i)) || 0,
+        up: Number(pick(dsl, /up\w*curr\w*rate|upstreamcurrrate/i)) || 0,
+      };
+    },
+    async devices() {
+      const j = await getJson("/api/system/HostInfo");
+      if (!Array.isArray(j)) throw new Error("مش قادر أقرا الأجهزة من الراوتر ده");
+      return j.map((x) => {
+        const l2 = String(x.Layer2Interface || x.InterfaceType || "");
+        return {
+          mac: normMac(x.MACAddress || ""), ip: x.IPAddress || "", name: x.ActualName || x.HostName || "",
+          online: x.Active === undefined ? true : truthy(x.Active),
+          wifi: /ssid|wlan|wifi/i.test(l2) ? true : /lan|eth/i.test(l2) ? false : undefined,
+          conn: /ssid|wlan|wifi/i.test(l2) ? "واي فاي" : /lan|eth/i.test(l2) ? "كابل" : "",
+          blocked: false,
+        };
+      }).filter((d) => d.mac || d.ip);
+    },
+    async wifi() {
+      const j = await getJson("/api/ntwk/WlanBasic?showpass=true");
+      if (j.missing) return [];
+      const arr = Array.isArray(j) ? j : [j];
+      return arr.map((x, i) => {
+        const band = String(pick(x, /frequencyband|band/i) || "");
+        return {
+          id: x.ID || i, band: /5/.test(band) ? "واي فاي 5G" : /2\.?4/.test(band) ? "واي فاي 2.4" : "واي فاي " + (i + 1),
+          ssid: pick(x, /wifissid|^ssid$|essid/i) || "", enabled: truthy(pick(x, /wifienable|^enable$/i)),
+          password: pick(x, /wpapresharedkey|presharedkey|wpakey/i) || "",
+        };
+      }).filter((w) => w.ssid);
+    },
+    async reboot() {
+      for (const p of ["/api/service/reboot.cgi", "/api/system/reboot"]) {
+        const r = await post(p).catch(() => null);
+        if (r && r.status !== 404 && (r.json === null || ok(r.json))) return;
+      }
+      throw new Error("إعادة التشغيل من اللوحة مش متاحة للراوتر ده. اعملها من صفحة الراوتر الأصلية.");
+    },
+  };
+})();
+
+/* Huawei EchoLife / OptiXstar fiber ONT (HG8145V5, EG8145V5, HG8245H, HG8546M): .asp pages,
+ * token from /asp/GetRandCount.asp, login.cgi with the password in base64. Confirmed from open source:
+ * login and the connected-devices list. Everything else stays in the router's own page for now. */
+DRIVERS["huawei-ont"] = (() => {
+  const FORM = { "Content-Type": "application/x-www-form-urlencoded" };
+  const token = async () => (await rq("POST", "/asp/GetRandCount.asp")).text.replace(/^﻿/, "").trim();
+  const b64 = (s) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
+  const unesc = (s) => s.replace(/\\x([0-9a-f]{2})/gi, (_, x) => String.fromCharCode(parseInt(x, 16)));
+  async function devList() {
+    const r = await rq("POST", "/html/bbsp/common/GetLanUserDevInfo.asp");
+    if (!/USERDevice/.test(r.text)) throw new DrvLost();
+    const out = [];
+    for (const m of r.text.matchAll(/new\s+USERDevice\s*\(([^)]*)\)/g)) {
+      const args = [...m[1].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((a) => unesc(a[1]));
+      const mac = args.find((a) => MAC_RE.test(a)) || "";
+      const ip = args.find((a) => IP_RE.test(a)) || "";
+      const port = args.find((a) => /^(SSID|LAN|ETH)\d*/i.test(a)) || "";
+      const name = args[9] && !MAC_RE.test(args[9]) && !IP_RE.test(args[9]) ? args[9]
+        : (args.find((a) => a && !MAC_RE.test(a) && !IP_RE.test(a) && !/^(online|offline|\d+|SSID\d*|LAN\d*|ETH\d*|DHCP|static|--)$/i.test(a)) || "");
+      out.push({ mac: normMac(mac), ip, name, online: !args.some((a) => /^offline$/i.test(a)),
+        wifi: /^SSID/i.test(port) ? true : port ? false : undefined, conn: /^SSID/i.test(port) ? "واي فاي" : port ? "كابل" : "", blocked: false });
+    }
+    return out.filter((d) => d.mac || d.ip);
+  }
+  return {
+    name: "Huawei فايبر (HG8145V5 / HG8245)",
+    beta: true,
+    async login(u, pw) {
+      document.cookie = "Cookie=body:Language:english:id=-1;path=/";
+      const tok = await token();
+      if (!tok) throw new Error("الراوتر مرجعش مفتاح الدخول. اقفل التابة وافتح صفحة الراوتر من جديد.");
+      const body = new URLSearchParams([["UserName", u], ["PassWord", b64(pw)], ["Language", "english"], ["x.X_HW_Token", tok]]);
+      const r = await rq("POST", "/login.cgi", body.toString(), FORM);
+      if (!/index\.asp/i.test(r.text + r.url)) {
+        if (/locked|lock|try again/i.test(r.text)) throw new Error("الراوتر قافل الدخول شوية بسبب محاولات غلط. استنى دقيقة وجرب تاني.");
+        throw new Error("اسم المستخدم أو كلمة السر غلط (أو فيه حد تاني داخل على الراوتر دلوقتي)");
+      }
+    },
+    async logout() {
+      const tok = await token().catch(() => "");
+      await rq("POST", "/logout.cgi?RequestFile=html/logout.html", "x.X_HW_Token=" + encodeURIComponent(tok), FORM).catch(() => {});
+    },
+    async check() { try { await devList(); return true; } catch { return false; } },
+    devices: devList,
+  };
+})();
+
+/* ================= simple views (routers other than the new ZTE) =================
+ * Built only on the driver interface:
+ *   name, login(u,pw), logout(), check(), status() -> {online, ip, down, up}  (kbit/s, any may be missing)
+ *   devices() -> [{mac, ip, name, online, wifi, conn, blocked}]
+ *   wifi() -> [{id, band, ssid, enabled, password}]      setWifi(id, {ssid, password, enabled})
+ *   reboot()      optional: block(dev), unblock(dev) */
+const SIMPLE = {};
+const soft = (p) => p.catch((e) => { if (e.message === "login") throw e; return null; });
+const kb2mb = (k) => (k ? (Number(k) / 1000).toFixed(1) : "—");
+function devName(d) { return aliases()[d.mac] || d.name || "جهاز بدون اسم"; }
+function simpleDevice(d, actions) {
+  const name = devName(d);
+  return h("div", { class: "device" + (d.blocked ? " blocked" : "") },
+    h("div", { class: "ico" }, devIcon({ host: name, conn: d.conn || "" })),
+    h("div", null,
+      h("div", { class: "name" }, name, d.blocked ? h("span", { class: "badge bad" }, "محظور") : null,
+        h("button", { class: "rename", title: "سمّي الجهاز", onclick: async () => {
+          const v = await formBox({ title: "اسم الجهاز", text: "الاسم ده بيتحفظ في المتصفح ده بس عشان تعرف الأجهزة.", fields: [{ name: "n", label: "الاسم", value: name }] });
+          if (v) { setAlias(d.mac, v.n); route(); }
+        } }, "✎")),
+      h("div", { class: "meta" }, d.ip ? h("span", { class: "mono" }, d.ip) : null, d.mac ? h("span", { class: "mono" }, d.mac) : null,
+        d.conn ? h("span", null, d.conn) : null)),
+    h("div", { class: "acts" }, actions || []));
+}
+
+SIMPLE.home = async (main) => {
+  const st = DRV.status ? await soft(dcall(() => DRV.status())) : null;
+  const devs = (await soft(dcall(() => DRV.devices()))) || [];
+  const wl = DRV.wifi ? (await soft(dcall(() => DRV.wifi()))) || [] : [];
+  const online = devs.filter((d) => d.online !== false);
+  const hr = new Date().getHours();
+  const statCard = (c, icon, ...kids) => h("div", { class: "card stat " + c }, h("span", { class: "stat-ico", html: icon }), ...kids);
+  const on = wl.filter((w) => w.enabled);
+  main.replaceChildren(
+    pageHead((hr < 12 ? "صباح الخير" : hr < 18 ? "أهلاً بيك" : "مساء الخير") + " 👋", "ملخص الراوتر في لمحة"),
+    h("div", { class: "grid cols-4" },
+      statCard("c1", ICONS.globe, h("span", { class: "label" }, "الإنترنت"),
+        st ? h("span", { class: "value row" }, h("span", { class: "dot " + (st.online ? "ok" : "bad") }), st.online ? "متصل" : "مش متصل")
+          : h("span", { class: "value", style: "font-size:18px" }, "—"),
+        st ? null : h("span", { class: "sub" }, "حالة الخط من صفحة الراوتر الأصلية"),
+        st && (st.down || st.up) ? h("span", { class: "sub" }, `تحميل ${kb2mb(st.down)} / رفع ${kb2mb(st.up)} ميجا`) : null,
+        st && st.ip ? h("span", { class: "sub" }, "IP خارجي: ", h("span", { class: "mono" }, st.ip)) : null),
+      statCard("c2", ICONS.devices, h("span", { class: "label" }, "أجهزة متصلة دلوقتي"),
+        countUp(h("span", { class: "value" }, online.length)),
+        h("span", { class: "sub" }, `${online.filter((d) => d.wifi).length} واي فاي · ${online.filter((d) => d.wifi === false).length} كابل`)),
+      statCard("c3", ICONS.block, h("span", { class: "label" }, "أجهزة محظورة"),
+        countUp(h("span", { class: "value" }, devs.filter((d) => d.blocked).length)),
+        h("span", { class: "sub" }, DRV.block ? "من صفحة الأجهزة" : "الحظر لسه مش متاح للراوتر ده")),
+      statCard("c4", ICONS.wifi, h("span", { class: "label" }, "شبكات الواي فاي"),
+        h("span", { class: "value", style: "font-size:18px" }, [...new Set(on.map((w) => w.ssid))].join(" · ") || (wl.length ? "مقفولة" : "—")),
+        h("span", { class: "sub" }, DRV.wifi ? `${on.length} شغالة` : "من صفحة الراوتر الأصلية"))),
+    h("div", { class: "grid cols-2", style: "margin-top:16px" },
+      h("div", { class: "card" },
+        h("h3", null, "المتصلين دلوقتي", h("a", { class: "btn small sp", href: "#devices" }, "كل الأجهزة")),
+        online.length ? h("div", { class: "devices" }, online.slice(0, 6).map((d) => simpleDevice(d))) : h("div", { class: "empty" }, "مفيش أجهزة متصلة")),
+      h("div", { class: "card" },
+        h("h3", null, "اختصارات"),
+        h("div", { class: "quick-links" },
+          h("a", { class: "btn", href: "#devices" }, "📱 الأجهزة المتصلة"),
+          DRV.wifi ? h("a", { class: "btn", href: "#wifi" }, DRV.setWifi ? "🔑 غيّر باسورد الواي فاي" : "🔑 اعرف باسورد الواي فاي") : null,
+          DRV.reboot ? h("button", { class: "btn danger-ghost", onclick: (e) => simpleReboot(e.currentTarget) }, "🔄 إعادة تشغيل الراوتر") : null,
+          h("button", { class: "btn", onclick: () => location.reload() }, "↩️ صفحة الراوتر الأصلية"))))
+  );
+};
+
+SIMPLE.devices = async (main) => {
+  const listBox = h("div", { class: "devices" }, spinner());
+  const offBox = h("div", { class: "devices" });
+  const filter = h("input", { placeholder: "دوّر بالاسم أو الـ IP أو الـ MAC…", oninput: () => paint() });
+  let devs = [];
+  async function refresh() {
+    try { devs = await dcall(() => DRV.devices()); paint(); }
+    catch (e) { if (e.message !== "login") toast(e.message, "bad"); }
+  }
+  const act = (txt, cls, fn) => h("button", { class: "btn small " + cls, onclick: (e) => busy(e.currentTarget, async () => { if ((await fn()) !== false) await refresh(); }) }, txt);
+  function actions(d) {
+    if (!DRV.block || !d.mac) return [];
+    if (d.blocked) return [act("رجّع النت", "ok-ghost", async () => { await dcall(() => DRV.unblock(d)); toast(`رجع النت لـ ${devName(d)}`, "ok"); })];
+    return [act("احظره", "danger", async () => {
+      if (!(await confirmBox({ title: "حظر الجهاز؟", text: `${devName(d)} مش هيعرف يستخدم الراوتر لحد ما تفك الحظر.`, ok: "احظره", danger: true }))) return false;
+      await dcall(() => DRV.block(d)); toast(`${devName(d)} اتحظر`, "ok");
+    })];
+  }
+  function paint() {
+    const q = filter.value.trim().toLowerCase();
+    const match = (d) => !q || [devName(d), d.ip, d.mac].some((x) => String(x || "").toLowerCase().includes(q));
+    const on = devs.filter((d) => d.online !== false && match(d));
+    const off = devs.filter((d) => d.online === false && d.blocked && match(d));
+    listBox.replaceChildren(...(on.length ? on.map((d) => simpleDevice(d, actions(d))) : [h("div", { class: "empty" }, "مفيش أجهزة متصلة")]));
+    offBox.replaceChildren(...(off.length ? off.map((d) => simpleDevice(d, actions(d))) : [h("div", { class: "empty" }, "مفيش")]));
+  }
+  main.replaceChildren(
+    pageHead("الأجهزة", DRV.block ? "شوف مين متصل، واحظر أي جهاز بضغطة" : "شوف مين متصل بالراوتر",
+      h("button", { class: "btn", onclick: (e) => busy(e.currentTarget, refresh) }, "⟳ تحديث")),
+    h("div", { class: "card" }, h("h3", null, "🟢 متصلين دلوقتي"), h("div", { style: "margin-bottom:12px" }, filter), listBox),
+    DRV.block ? h("div", { class: "card" }, h("h3", null, "⚪ أجهزة محظورة مش متصلة"), offBox) : null,
+    DRV.block ? null : h("div", { class: "note info", style: "margin-top:16px" }, "الحظر لسه مش متاح للراوتر ده في اللوحة. تقدر تعمله من صفحة الراوتر الأصلية (من الصيانة > افتح صفحة الراوتر الأصلية).")
+  );
+  await refresh();
+  autoTimer = setInterval(() => { if (!document.hidden && !$("#modal:not(.hidden)")) refresh(); }, 20000);
+};
+
+SIMPLE.wifi = async (main) => {
+  if (!DRV.wifi) {
+    main.replaceChildren(pageHead("الواي فاي", ""), h("div", { class: "card empty" }, "إعدادات الواي فاي للراوتر ده لسه مش متاحة في اللوحة. غيّرها من صفحة الراوتر الأصلية."));
+    return;
+  }
+  const nets = await dcall(() => DRV.wifi());
+  const ro = !DRV.setWifi;
+  const cards = nets.map((w) => {
+    const ssid = h("input", { value: w.ssid || "", maxlength: 32, readonly: ro });
+    const pw = pwInput(w.password || "", { minlength: 8, maxlength: 63, readonly: ro });
+    const en = switchEl(w.enabled, null, "الشبكة شغالة");
+    if (ro) en.querySelector("input").disabled = true;
+    const save = ro ? null : h("button", { class: "btn primary", onclick: (e) => busy(e.currentTarget, async () => {
+      const vals = { ssid: ssid.value.trim(), password: pw.input.value, enabled: en.querySelector("input").checked };
+      if (!vals.ssid) throw new Error("اكتب اسم الشبكة");
+      if (DRV.wifiPassword !== false && vals.password && vals.password.length < 8) throw new Error("باسورد الواي فاي لازم 8 حروف على الأقل");
+      if (!(await confirmBox({ title: "حفظ إعدادات الواي فاي؟", text: "لو انت متصل بالشبكة دي، هتفصل ثواني وتحتاج تدخل بالاسم أو الباسورد الجديد.", ok: "احفظ" }))) return;
+      await dcall(() => DRV.setWifi(w.id, vals));
+      toast("اتحفظت إعدادات الواي فاي", "ok");
+    }) }, "حفظ");
+    return h("div", { class: "card" },
+      h("h3", null, "📶 " + (w.band || "واي فاي"), h("span", { class: "badge sp " + (w.enabled ? "ok" : "") }, w.enabled ? "شغالة" : "مقفولة")),
+      h("div", { class: "form-grid" }, h("label", null, "اسم الشبكة", ssid),
+        DRV.wifiPassword === false ? null : h("label", null, "الباسورد", pw)),
+      h("div", { style: "margin-top:12px" }, en),
+      save ? h("div", { class: "form-actions" }, save) : null);
+  });
+  main.replaceChildren(pageHead("الواي فاي", "اسم الشبكة والباسورد"),
+    ro ? h("div", { class: "note info", style: "margin-bottom:16px" }, "تقدر تشوف اسم الشبكة والباسورد هنا. تغييرهم من اللوحة لسه مش متاح للراوتر ده، غيّرهم من صفحة الراوتر الأصلية.") : null,
+    ...(cards.length ? cards : [h("div", { class: "card empty" }, "مش لاقي شبكات واي فاي في الراوتر ده")]));
+};
+
+async function simpleReboot(btn) {
+  if (!(await confirmBox({ title: "إعادة تشغيل الراوتر؟", text: "النت هيقطع حوالي دقيقتين ويرجع لوحده.", ok: "اعمل ريستارت", danger: true }))) return;
+  await busy(btn, async () => {
+    await dcall(() => DRV.reboot());
+    rebootWait("الراوتر بيعيد التشغيل… استنى دقيقتين وبعدين سجل دخول تاني.");
+  });
+}
+
+SIMPLE.system = async (main) => {
+  main.replaceChildren(
+    pageHead("الصيانة", "معلومات الراوتر وإعادة التشغيل"),
+    h("div", { class: "grid cols-2" },
+      h("div", { class: "card" }, h("h3", null, "ℹ️ الراوتر"),
+        h("p", null, "النوع: ", h("b", null, DRV.name)),
+        h("p", null, "العنوان: ", h("span", { class: "mono" }, location.host)),
+        h("div", { class: "note info" }, "الراوتر ده مدعوم في اللوحة بالأساسيات بس. باقي الإعدادات من صفحة الراوتر الأصلية."),
+        DRV.beta ? h("div", { class: "note", style: "margin-top:10px" }, "الدعم ده لسه تجريبي ومتجربش على راوتر حقيقي من النوع ده. لو حاجة مشتغلتش، ابعت صورة الرسالة لصاحب اللوحة.") : null),
+      h("div", { class: "card" }, h("h3", null, "🛠️ أدوات"),
+        h("div", { class: "quick-links" },
+          DRV.reboot ? h("button", { class: "btn danger-ghost", onclick: (e) => simpleReboot(e.currentTarget) }, "🔄 إعادة تشغيل الراوتر") : null,
+          h("button", { class: "btn", onclick: () => location.reload() }, "↩️ افتح صفحة الراوتر الأصلية"))))
+  );
+};
+
 /* ================= boot ================= */
 $("#loginForm").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -1359,6 +1748,18 @@ window.addEventListener("hashchange", () => { if (!$("#app").classList.contains(
 
 if (HOSTED && !VIA_PHONE_LINK) $("#hostedHint").classList.remove("hidden");
 if (DIRECT) { $("#routerBox").classList.add("hidden"); $("#lRouter").value = location.host; document.title = "لوحة الراوتر"; }
+if (DIRECT && FAMILY !== "zte" && DRIVERS[FAMILY]) {
+  DRV = DRIVERS[FAMILY];
+  for (const k of Object.keys(VIEWS)) delete VIEWS[k];
+  Object.assign(VIEWS, SIMPLE);
+  document.body.classList.add("simple");
+  if (!DRV.wifi) { const a = $('.side a[data-view="wifi"]'); if (a) a.classList.add("full-only"); }
+  $("#side a[data-view=devices]").lastChild.textContent = "الأجهزة";
+  $("#side a[data-view=system]").lastChild.textContent = "الصيانة";
+}
+// the username differs by ISP firmware on the same router
+$("#lUser").parentElement.insertAdjacentElement("afterend", h("div", { class: "user-hint" }, "اسم المستخدم غالبًا: ",
+  [["وي", "admin"], ["فودافون", "vodafone"], ["أورنج واتصالات", "user"]].map(([isp, u]) => h("span", null, isp + " ", h("bdi", null, u)))));
 (async () => {
   // Chrome may be waiting for "Allow access to local network" - say so instead of a blank page
   const waitTimer = HOSTED && !VIA_PHONE_LINK ? setTimeout(() => showLogin("كروم بيسألك فوق جنب العنوان إذا كنت تسمح للموقع يوصل للأجهزة على شبكتك. اختار Allow."), 1500) : null;
@@ -1367,7 +1768,7 @@ if (DIRECT) { $("#routerBox").classList.add("hidden"); $("#lRouter").value = loc
     clearTimeout(waitTimer);
     const j = await r.json();
     if (!j.loggedIn) setToken("");
-    $("#verHint").textContent = DIRECT ? "شغالة من جوه صفحة الراوتر، من غير أي برنامج" : "نسخة البرنامج على الكمبيوتر: " + (j.version || "قديمة (قبل 1.4)");
+    $("#verHint").textContent = DRV ? DRV.name + (DRV.beta ? " · دعم تجريبي" : "") : DIRECT ? "شغالة من جوه صفحة الراوتر، من غير أي برنامج" : "نسخة البرنامج على الكمبيوتر: " + (j.version || "قديمة (قبل 1.4)");
     if (j.router) {
       $("#routerPill").textContent = "الراوتر " + j.router;
       $("#lRouter").value = j.router; $("#routerShow").textContent = j.router;
