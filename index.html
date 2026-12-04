@@ -42,6 +42,43 @@
   textarea { width:100%; height:74px; direction:ltr; font-family:ui-monospace,Consolas,monospace; font-size:12px; border:1px solid var(--line); border-radius:10px;
              padding:8px; background:var(--bg); color:var(--text); resize:none; }
   .ok { color:var(--ok); font-weight:700; }
+  /* ---- step-by-step guide (phones) ---- */
+  .wiz-top { display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; font-size:14px; }
+  .dots span { width:9px; height:9px; border-radius:50%; background:var(--line); display:inline-block; margin:0 3px; }
+  .dots span.on { background:var(--pri); }
+  .wiz h2 { font-size:23px; margin:4px 0 0; }
+  .vis { display:flex; align-items:center; justify-content:center; gap:10px; flex-wrap:wrap; margin:14px 0; padding:16px 10px; background:var(--bg); border-radius:14px; }
+  .arrow { font-size:26px; color:var(--muted); font-weight:800; display:inline-block; }
+  @media (max-width:600px) { .vis { flex-direction:column; } .arrow { transform:rotate(-90deg); line-height:1; } }
+  .say { font-size:17px; }
+  .say ol { padding-inline-start:24px; }
+  .say li { margin-bottom:10px; }
+  .say .alt { font-size:14px; color:var(--muted); display:block; }
+  .nav { display:flex; gap:10px; margin-top:16px; }
+  .nav button { flex:1; padding:13px; border-radius:12px; font:inherit; font-weight:800; font-size:17px; cursor:pointer; border:1px solid var(--line); background:var(--card); color:var(--text); }
+  .nav button.next { background:var(--pri); color:#fff; border-color:var(--pri); flex:2; }
+  .bigbtn { display:block; width:100%; padding:16px; border-radius:14px; border:0; background:var(--pri); color:#fff; font:inherit; font-weight:800; font-size:20px; cursor:pointer; text-align:center; text-decoration:none; }
+  .bigbtn.done { background:var(--ok); }
+  .phone { width:150px; height:236px; border:4px solid #3a3d52; border-radius:24px; background:#fff; color:#111; display:flex; flex-direction:column; overflow:hidden; direction:ltr; font-size:11px; font-family:system-ui,sans-serif; }
+  .phone .scr { flex:1; padding:10px 8px; overflow:hidden; }
+  .phone .bar { display:flex; align-items:center; gap:4px; padding:7px 6px; background:#ececf1; }
+  .phone .pill { flex:1; background:#dcdce4; border-radius:10px; padding:4px 6px; text-align:center; white-space:nowrap; overflow:hidden; font-size:10px; }
+  .phone .ic { min-width:22px; text-align:center; font-weight:800; font-size:13px; padding:0 2px; }
+  .phone i.ln { display:block; height:7px; border-radius:4px; background:#e4e4ea; margin:0 0 7px; }
+  .phone .fav { font-weight:800; font-size:12px; margin-bottom:6px; }
+  .phone .sug { background:#f3f3f7; border-radius:8px; padding:6px; margin-top:4px; font-size:11px; direction:rtl; }
+  .tile { display:inline-flex; flex-direction:column; align-items:center; gap:2px; font-size:10px; padding:3px; }
+  .tile b { width:40px; height:40px; border-radius:10px; background:#e6e8ff; display:flex; align-items:center; justify-content:center; font-size:19px; }
+  .tap { outline:3px solid #ef4444; outline-offset:1px; border-radius:10px; animation:pulse 1.3s infinite; }
+  @keyframes pulse { 0% { box-shadow:0 0 0 0 rgba(239,68,68,.55); } 100% { box-shadow:0 0 0 12px rgba(239,68,68,0); } }
+  .menu { width:178px; background:#fff; color:#111; border-radius:14px; box-shadow:0 4px 18px rgba(0,0,0,.18); direction:ltr; font-size:13px; overflow:hidden; font-family:system-ui,sans-serif; }
+  .menu div { padding:9px 12px; border-bottom:1px solid #eee; display:flex; justify-content:space-between; gap:8px; }
+  .menu div:last-child { border-bottom:0; }
+  .menu .tap { outline-offset:-3px; background:#fff0f0; font-weight:700; }
+  .menu.icons div { justify-content:space-around; font-size:16px; }
+  .menu.icons span { padding:2px 6px; }
+  .menu small { color:#888; display:block; font-size:10px; }
+  .hint-tag { background:#ef4444; color:#fff; border-radius:8px; padding:2px 8px; font-size:13px; font-weight:700; }
   footer { text-align:center; font-size:14px; }
   footer a { color:var(--pri); }
 </style>
@@ -78,58 +115,8 @@
     </ol>
   </section>
 
-  <div id="codeBox" class="card hidden">
-    <h2>الخطوة الأولى: انسخ كود اللوحة</h2>
-    <textarea id="code" readonly></textarea>
-    <button class="btn" id="copy" type="button">📋 نسخ الكود</button> <span id="copied" class="ok hidden">اتنسخ ✅</span>
-  </div>
-
-  <section id="ios" class="card hidden">
-    <h2>مرة واحدة بس: اعمل علامة اللوحة في Safari</h2>
-    <div class="muted" style="font-size:14px;margin-bottom:10px">استخدم <b>Safari</b> (مش كروم) على الآيفون.</div>
-    <ol>
-      <li>انسخ الكود اللي فوق (زرار <b>نسخ الكود</b>).</li>
-      <li>وانت على الصفحة دي، دوس على زرار المشاركة <b>⬆️</b> (أو <b>•••</b> وبعدين <b>Share</b>)، واختار <b>Add Bookmark to…</b> (أو <b>Add Bookmark</b>).</li>
-      <li>في <b>Location</b> اختار <b>Favorites</b> ⭐، وبعدين <b>Save</b>.</li>
-      <li>دوس على خانة العنوان فوق أو تحت. هيظهرلك قسم <b>Favorites</b> وفيه العلامة اللي لسه عاملها.</li>
-      <li>دوس على العلامة دي <b>دوسة طويلة</b> واختار <b>Edit</b>:
-        <ul>
-          <li>امسح الاسم واكتب: <b>لوحة الراوتر</b></li>
-          <li>امسح العنوان اللي تحته كله، ودوس عليه دوسة طويلة واختار <b>Paste</b> عشان تلصق الكود.</li>
-        </ul>
-        ودوس <b>Done</b>.</li>
-    </ol>
-    <h2 style="margin-top:18px">كل مرة تحب تفتح اللوحة</h2>
-    <ol>
-      <li>وانت على واي فاي البيت افتح صفحة الراوتر في Safari: <a class="btn ltr" href="https://192.168.1.1" target="_blank" rel="noopener">192.168.1.1</a>
-        <div class="muted" style="font-size:14px">لو قالك <b>This Connection Is Not Private</b>: دوس <b>Show Details</b>، وبعدين <b>visit this website</b>، وبعدين <b>Visit Website</b>. ده طبيعي في صفحات الراوتر.</div></li>
-      <li>وانت على صفحة الراوتر، دوس على <b>خانة العنوان</b>. هيظهر قسم <b>Favorites</b>، دوس على <b>لوحة الراوتر</b>.</li>
-      <li>ادخل بيوزر وباسورد الراوتر بتاعك.</li>
-    </ol>
-  </section>
-
-  <section id="and" class="card hidden">
-    <h2>مرة واحدة بس: اعمل علامة اللوحة في كروم</h2>
-    <ol>
-      <li>انسخ الكود اللي فوق (زرار <b>نسخ الكود</b>).</li>
-      <li>دوس على <b>⋮</b> فوق، وبعدين على النجمة <b>☆</b> عشان تحفظ الصفحة دي في العلامات.</li>
-      <li>هيظهر تحت "Bookmarked" وجنبه <b>Edit</b>. دوس عليه.
-        <div class="muted" style="font-size:14px">لو اختفى: <b>⋮</b> ← <b>Bookmarks</b> ← النقط <b>⋮</b> جنب العلامة ← <b>Edit</b>.</div>
-        <ul>
-          <li>في الاسم اكتب: <b>لوحة الراوتر</b></li>
-          <li>في الـ URL امسح اللي مكتوب والصق الكود اللي نسخته.</li>
-        </ul>
-        وارجع بالسهم عشان يتحفظ.</li>
-    </ol>
-    <h2 style="margin-top:18px">كل مرة تحب تفتح اللوحة</h2>
-    <ol>
-      <li>وانت على واي فاي البيت افتح صفحة الراوتر: <a class="btn ltr" href="https://192.168.1.1" target="_blank" rel="noopener">192.168.1.1</a>
-        <div class="muted" style="font-size:14px">لو قالك إن الاتصال مش آمن، دوس <b>Advanced</b> وبعدين <b>Proceed</b>.</div></li>
-      <li>دوس على خانة العنوان فوق، امسح اللي فيها واكتب <b>لوحة</b>. هتلاقي <b>⭐ لوحة الراوتر</b> في الاقتراحات، دوس عليها.
-        <div class="muted" style="font-size:14px">لازم تفتحها من خانة العنوان كده. لو فتحتها من قايمة العلامات مش هتشتغل.</div></li>
-      <li>ادخل بيوزر وباسورد الراوتر بتاعك.</li>
-    </ol>
-  </section>
+  <section id="ios" class="card wiz hidden"></section>
+  <section id="and" class="card wiz hidden"></section>
 
   <div class="card">
     <h2>معلومات مهمة</h2>
@@ -154,19 +141,129 @@
   var a = document.getElementById("bm");
   a.href = BM;
   a.addEventListener("click", function (e) { e.preventDefault(); alert("اسحب الزرار ده لشريط العلامات فوق، متدوسش عليه. وبعدين افتح صفحة الراوتر ودوس على العلامة من هناك."); });
-  document.getElementById("code").value = BM;
-  document.getElementById("copy").addEventListener("click", function () {
-    var t = document.getElementById("code");
-    var done = function () { document.getElementById("copied").classList.remove("hidden"); };
-    if (navigator.clipboard) navigator.clipboard.writeText(BM).then(done, function () { t.select(); document.execCommand("copy"); done(); });
-    else { t.select(); document.execCommand("copy"); done(); }
-  });
+  function copyCode(btn) {
+    var done = function () { btn.textContent = "✅ اتنسخ! دوس التالي"; btn.classList.add("done"); };
+    var fallback = function () {
+      var t = document.createElement("textarea"); t.value = BM; t.setAttribute("readonly", ""); t.style.position = "fixed"; t.style.opacity = "0";
+      document.body.appendChild(t); t.select(); t.setSelectionRange(0, BM.length);
+      try { document.execCommand("copy"); } catch (e) {}
+      t.remove(); done();
+    };
+    if (navigator.clipboard && window.isSecureContext) {
+      var settled = false;
+      navigator.clipboard.writeText(BM).then(function () { settled = true; done(); }, function () { settled = true; fallback(); });
+      setTimeout(function () { if (!settled) fallback(); }, 1500);
+    } else fallback();
+  }
+
+  /* ---- drawings: a phone, a menu, a form; the red ring marks where to tap ---- */
+  var LINES = '<i class="ln"></i><i class="ln" style="width:70%"></i><i class="ln"></i><i class="ln" style="width:50%"></i>';
+  function cls(on) { return on ? " tap" : ""; }
+  function tile(on) { return '<span class="tile' + cls(on) + '"><b>📶</b>لوحة الراوتر</span>'; }
+  function iphone(scr, hl, addr) {
+    return '<div class="phone"><div class="scr">' + (scr || LINES) + '</div><div class="bar"><span class="ic">‹</span>' +
+      '<span class="pill' + cls(hl === "addr") + '">' + (addr || "eyad-111.github.io") + '</span>' +
+      '<span class="ic' + cls(hl === "dots") + '">•••</span></div></div>';
+  }
+  function android(scr, hl, addr) {
+    return '<div class="phone"><div class="bar"><span class="pill' + cls(hl === "addr") + '">' + (addr || "eyad-111.github.io") + '</span>' +
+      '<span class="ic' + cls(hl === "dots") + '">⋮</span></div><div class="scr">' + (scr || LINES) + '</div></div>';
+  }
+  function menu(rows, hi, extra) {
+    return '<div class="menu' + (extra || "") + '">' + rows.map(function (r, i) { return '<div class="' + (i === hi ? "tap" : "") + '">' + r + '</div>'; }).join("") + '</div>';
+  }
+  var AR = '<span class="arrow">←</span>';
+  var FAV = '<div class="fav">Favorites</div>';
+  var ROUTER_BTN = '<a class="bigbtn" href="https://192.168.1.1" target="_blank" rel="noopener">🌐 افتح صفحة الراوتر</a>';
+  var COPY = { title: "انسخ كود اللوحة", copy: true,
+    say: '<p>دوس على الزرار الأزرق. هيتنسخ كود صغير، هنحطه في العلامة بعد شوية.</p>' };
+
+  var GUIDES = {
+    ios: [
+      COPY,
+      { title: "احفظ الصفحة دي في المفضلة",
+        vis: iphone(null, "dots") + AR + menu(["Share <span>⬆</span>", "Add to Bookmarks", "Add Bookmark to…"], 0) + AR + menu(["Add to Reading List", "Add to Favorites <span>☆</span>", "Add to Home Screen"], 1),
+        say: '<ol><li>دوس على <b>•••</b> (التلات نقط) جنب خانة العنوان تحت.<span class="alt">لو شايف زرار المشاركة ⬆ على طول، دوس عليه هو.</span></li>' +
+          '<li>دوس <b>Share</b>، وانزل لتحت لحد ما تلاقي <b>Add to Favorites ☆</b> ودوس عليها.</li>' +
+          '<li>دوس <b>Save</b> فوق.</li></ol>' +
+          '<p class="alt">مش لاقي Add to Favorites؟ اختار <b>Add Bookmark to…</b>، وفي <b>Location</b> اختار <b>Favorites</b>، ودوس <b>Save</b>.</p>' },
+      { title: "افتح المفضلة",
+        vis: iphone(FAV + tile(false), "addr"),
+        say: '<ol><li>دوس على <b>خانة العنوان</b> تحت (اللي مكتوب فيها eyad-111.github.io).</li>' +
+          '<li>هيظهر فوق كلمة <b>Favorites</b>، وتحتها مربع اسمه <b>لوحة الراوتر</b>. خليك هنا ودوس التالي.</li></ol>' },
+      { title: "حط الكود جوه العلامة",
+        vis: iphone(FAV + tile(true) + '<div style="margin-top:8px"><span class="hint-tag">دوسة طويلة</span></div>', "", " ") + AR +
+          menu(["Open in New Tab", "Copy", "Edit <span>✏️</span>", "Delete"], 2) + AR +
+          menu(["<span><small>Title</small>لوحة الراوتر</span>", "<span><small>Address</small>https://eyad-111…</span> <span>ⓧ</span>"], 1),
+        say: '<ol><li>دوس <b>دوسة طويلة</b> على مربع <b>لوحة الراوتر</b>، واختار <b>Edit</b>.</li>' +
+          '<li>الاسم سيبه زي ما هو.</li>' +
+          '<li>العنوان اللي تحت الاسم امسحه كله بزرار <b>ⓧ</b>.</li>' +
+          '<li>دوس <b>دوسة طويلة</b> في نفس المكان واختار <b>Paste</b>.</li>' +
+          '<li>دوس <b>Done</b>.</li></ol>' },
+      { title: "خلصت! جرّبها",
+        vis: iphone(FAV + tile(true), "addr", "192.168.1.1"),
+        router: true,
+        say: '<ol><li>دوس الزرار الأزرق عشان تفتح صفحة الراوتر.<span class="alt">لو قالك <b>This Connection Is Not Private</b>: دوس <b>Show Details</b>، وبعدين <b>visit this website</b>، وبعدين <b>Visit Website</b>.</span></li>' +
+          '<li>دوس على <b>خانة العنوان</b> تحت، وبعدين على مربع <b>لوحة الراوتر</b>.</li>' +
+          '<li>اللوحة هتفتح. ادخل بيوزر وباسورد الراوتر.</li></ol>' +
+          '<p><b>المرات الجاية:</b> افتح صفحة الراوتر ودوس على المربع بس.</p>' }
+    ],
+    and: [
+      COPY,
+      { title: "احفظ الصفحة دي في العلامات",
+        vis: android(null, "dots") + AR + menu(["<span>→</span><span class=\"tap\">☆</span><span>⬇</span><span>ⓘ</span><span>↻</span>", "New tab", "History", "Bookmarks"], -1, " icons"),
+        say: '<ol><li>دوس على <b>⋮</b> (التلات نقط) فوق في الركن.</li>' +
+          '<li>دوس على النجمة <b>☆</b> في أول القايمة. هتبقى زرقا.</li></ol>' },
+      { title: "حط الكود جوه العلامة",
+        vis: android(LINES + '<div class="sug" style="direction:ltr;display:flex;justify-content:space-between">Bookmarked <b class="tap" style="color:#1a73e8;padding:0 4px">Edit</b></div>') + AR +
+          menu(["<span><small>Name</small>لوحة الراوتر</span>", "<span><small>URL</small>https://eyad-111…</span>", "<span><small>Folder</small>Mobile bookmarks</span>"], 1),
+        say: '<ol><li>هيظهر تحت شريط مكتوب فيه <b>Bookmarked</b>. دوس <b>Edit</b> اللي جنبه.' +
+          '<span class="alt">لو اختفى: <b>⋮</b> ← <b>Bookmarks</b> ← النقط <b>⋮</b> اللي جنب لوحة الراوتر ← <b>Edit</b>.</span></li>' +
+          '<li>الاسم سيبه زي ما هو.</li>' +
+          '<li>دوس على الـ <b>URL</b> وامسحه كله، وبعدين دوسة طويلة واختار <b>Paste</b>.</li>' +
+          '<li>ارجع بالسهم <b>←</b> فوق، وهتتحفظ لوحدها.</li></ol>' },
+      { title: "خلصت! جرّبها",
+        vis: android('<div class="sug tap">⭐ لوحة الراوتر</div>', "addr", "لوحة"),
+        router: true,
+        say: '<ol><li>دوس الزرار الأزرق عشان تفتح صفحة الراوتر.<span class="alt">لو قالك إن الاتصال مش آمن: <b>Advanced</b> وبعدين <b>Proceed</b>.</span></li>' +
+          '<li>دوس على <b>خانة العنوان</b> فوق، امسح اللي فيها واكتب <b>لوحة</b>.</li>' +
+          '<li>دوس على <b>⭐ لوحة الراوتر</b> في الاقتراحات.<span class="alt">لازم من خانة العنوان كده. من قايمة العلامات مش هتشتغل.</span></li>' +
+          '<li>اللوحة هتفتح. ادخل بيوزر وباسورد الراوتر.</li></ol>' +
+          '<p><b>المرات الجاية:</b> افتح صفحة الراوتر، واكتب <b>لوحة</b> في خانة العنوان ودوس عليها.</p>' }
+    ]
+  };
+
+  function step(which, n) {
+    var g = GUIDES[which], s = g[n], box = document.getElementById(which);
+    try { localStorage.setItem("rpGuide_" + which, n); } catch (e) {}
+    var dots = g.map(function (_, i) { return '<span class="' + (i <= n ? "on" : "") + '"></span>'; }).join("");
+    box.innerHTML =
+      '<div class="wiz-top"><span class="muted">الخطوة ' + (n + 1) + ' من ' + g.length + (which === "ios" ? " · في Safari" : " · في كروم") + '</span><span class="dots">' + dots + '</span></div>' +
+      '<h2>' + s.title + '</h2>' +
+      (s.copy ? '<div class="vis"><button class="bigbtn" id="copyBtn" type="button">📋 انسخ الكود</button></div>' : "") +
+      (s.vis ? '<div class="vis">' + s.vis + '</div>' : "") +
+      (s.router ? ROUTER_BTN : "") +
+      '<div class="say">' + s.say + '</div>' +
+      '<div class="nav">' + (n > 0 ? '<button id="prevBtn" type="button">→ رجوع</button>' : "") +
+      (n < g.length - 1 ? '<button class="next" id="nextBtn" type="button">التالي ←</button>' : '<button id="againBtn" type="button">↺ من الأول</button>') + '</div>';
+    function on(id, fn) { var el = document.getElementById(id); if (el) el.onclick = function () { fn(el); }; }
+    function go(k) { step(which, k); box.scrollIntoView({ block: "start" }); }
+    on("copyBtn", copyCode);
+    on("prevBtn", function () { go(n - 1); });
+    on("nextBtn", function () { go(n + 1); });
+    on("againBtn", function () { go(0); });
+  }
+
   function tab(which) {
     ["pc", "ios", "and"].forEach(function (k) {
       document.getElementById(k).classList.toggle("hidden", k !== which);
       document.getElementById("t" + k[0].toUpperCase() + k.slice(1)).classList.toggle("on", k === which);
     });
-    document.getElementById("codeBox").classList.toggle("hidden", which === "pc");
+    if (which !== "pc") {
+      var n = 0;
+      try { n = Math.min(+localStorage.getItem("rpGuide_" + which) || 0, GUIDES[which].length - 1); } catch (e) {}
+      step(which, n);
+    }
   }
   document.getElementById("tPc").onclick = function () { tab("pc"); };
   document.getElementById("tIos").onclick = function () { tab("ios"); };
