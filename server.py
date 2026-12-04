@@ -301,11 +301,23 @@ class Router:
         with self.lock:
             self.cookies = {}
             self.logged_in = False
-            st, html, _ = self._req("GET", "/")
+            st, html, hdrs = self._req("GET", "/")
             m = re.search(r'addParameter\("_sessionTOKEN",\s*"([^"]+)"\)', html)
             if not m:
-                raise RouterError("مش لاقي صفحة الدخول بتاعة الراوتر. اتأكد من عنوان الراوتر، "
-                                  "ولو الراوتر مش ZTE ZXHN H188A ممكن اللوحة متشتغلش عليه.")
+                # Unknown login page (another model or firmware): keep a copy so it can be supported later.
+                title = re.search(r"<title[^>]*>([^<]*)", html, re.I)
+                info = "mode=%s status=%s location=%s title=%s size=%d" % (
+                    self.mode, st, hdrs.get("location", "-"),
+                    (title.group(1).strip() if title else "-"), len(html))
+                try:
+                    with open(os.path.join(HERE, "router_login_page.html"), "w", encoding="utf-8") as f:
+                        f.write("<!-- %s -->\n" % info)
+                        f.write(html[:300_000])
+                except OSError:
+                    pass
+                raise RouterError("صفحة دخول الراوتر ده مختلفة عن اللي اللوحة تعرفها (%s). "
+                                  "اتحفظت نسخة منها في ملف router_login_page.html جنب server.py، "
+                                  "ابعته مع صورة ضهر الراوتر عشان نضيف الموديل ده." % info)
             login_token = m.group(1)
             st, xml, _ = self._req("GET", "/function_module/login_module/login_page/logintoken_lua.lua",
                                    headers={"X-Requested-With": "XMLHttpRequest"})

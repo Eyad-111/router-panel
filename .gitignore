@@ -3,5 +3,6 @@
 .router_host
 router_certs.json
 router_cert.pin
+router_login_page.html
 __pycache__/
 *.pyc
