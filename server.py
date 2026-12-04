@@ -32,7 +32,7 @@ import warnings
 import webbrowser
 from xml.etree import ElementTree as ET
 
-VERSION = "1.6"   # shown on the login page; bump on every change
+VERSION = "1.7"   # shown on the login page; bump on every change
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB_DIR = os.path.join(HERE, "web")
 PIN_FILE = os.path.join(HERE, "router_certs.json")
@@ -57,6 +57,26 @@ KEEPALIVE_EVERY = 45            # seconds
 def enc(v):
     """Same as JavaScript encodeURIComponent."""
     return urllib.parse.quote(str(v), safe="-_.!~*'()")
+
+
+TMP_TOKEN_RE = re.compile(r"_sessionTmpToken\s*=\s*[\"']([^\"']*)[\"']")
+
+
+def debug_save(name, text):
+    """Keep a copy of a router page we don't support yet (next to server.py, never uploaded)."""
+    try:
+        with open(os.path.join(HERE, name), "w", encoding="utf-8") as f:
+            f.write(text[:400_000])
+    except OSError:
+        pass
+
+
+def debug_log(line):
+    try:
+        with open(os.path.join(HERE, "router_debug.log"), "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + line + "\n")
+    except OSError:
+        pass
 
 
 def dec_js_string(s):
@@ -347,6 +367,12 @@ class Router:
                 "Content-Type": "application/x-www-form-urlencoded",
                 "Origin": f"{'http' if self.mode == 'http' else 'https'}://{self.host}"})
             st, html, _ = self._req("GET", "/")
+            if "Another user is configuring" in html:
+                # one admin at a time: keep the router's "select a user to log off" page to support it
+                debug_save("router_preempt_page.html", html)
+                self.logged_in = False
+                raise RouterError("فيه حد تاني داخل على الراوتر دلوقتي (أو جلسة قديمة لسه مفتوحة). "
+                                  "اتحفظت نسخة من صفحة الراوتر في router_preempt_page.html.")
             if "Frm_Username" in html:
                 err = re.search(r'var login_err_msg = "([^"]*)"', html)
                 lock_t = re.search(r'DiaplayLockTime = "(\d+)"', html)
@@ -363,14 +389,26 @@ class Router:
             try:
                 if self.logged_in:
                     st, html, _ = self._req("GET", "/")
-                    m = re.search(r"_sessionTmpToken\s*=\s*[\"']([^\"']*)[\"']", html)
-                    if m and "Frm_Username" not in html:
-                        tok = dec_js_string(m.group(1))
-                        self._req("GET", f"/common_page/template_token_check.lua?sessToken={tok}")
-                        self._req("POST", "/", body=f"IF_LogOff=1&sess_token={tok}", headers={
-                            "Content-Type": "application/x-www-form-urlencoded"})
-            except Exception:
-                pass
+                    # the home page carries the header's token and the embedded sub-page's token;
+                    # the router's own LogOff() uses the last one, so try them from the end
+                    toks = [dec_js_string(t) for t in TMP_TOKEN_RE.findall(html)]
+                    if toks and "Frm_Username" not in html:
+                        tried = []
+                        for tok in reversed(list(dict.fromkeys(toks))):
+                            _, chk, _ = self._req("GET", f"/common_page/template_token_check.lua?sessToken={tok}",
+                                                  headers={"X-Requested-With": "XMLHttpRequest"})
+                            res = re.search(r"<CHECK_RESULT>([^<]*)", chk)
+                            tried.append(res.group(1) if res else "?")
+                            if res and res.group(1) == "SUCC":
+                                break
+                        st2, out, h2 = self._req("POST", "/", body=f"IF_LogOff=1&sess_token={tok}", headers={
+                            "Content-Type": "application/x-www-form-urlencoded",
+                            "Origin": f"{'http' if self.mode == 'http' else 'https'}://{self.host}"})
+                        _, after, _ = self._req("GET", "/")
+                        debug_log("logout: tokens=%d checks=%s post_status=%s -> login page after: %s" % (
+                            len(toks), tried, st2, "Frm_Username" in after))
+            except Exception as e:
+                debug_log("logout failed: %r" % e)
             finally:
                 self.logged_in = False
                 self.cookies = {}

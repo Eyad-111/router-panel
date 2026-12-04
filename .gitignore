@@ -8,3 +8,5 @@ panel_cert.pem
 panel_key.pem
 __pycache__/
 *.pyc
+router_preempt_page.html
+router_debug.log
