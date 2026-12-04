@@ -114,15 +114,29 @@ async function busy(btn, fn) {
 }
 
 /* ================= API ================= */
-// The page is either served by server.py itself (http://localhost:8080 or the PC's LAN address),
-// or opened from GitHub Pages (https). From GitHub it talks to server.py on this PC.
-const HOSTED = location.protocol === "https:";
+// The page is either served by server.py itself (http://localhost:8080, the PC's LAN address,
+// or https://<PC IP>:8443), or opened from GitHub Pages. From GitHub it talks to server.py:
+// on the PC at http://localhost:8080, on a phone at https://<PC IP>:8443 (from the phone link).
+const HOSTED = location.protocol === "https:" && !/^[\d.]+(:\d+)?$/.test(location.host);
+(() => {   // the phone link carries ?helper=<PC IP>:<port>
+  const q = new URLSearchParams(location.search).get("helper");
+  if (HOSTED && q && /^\d{1,3}(\.\d{1,3}){3}:\d{2,5}$/.test(q)) {
+    localStorage.setItem("rpHelper", "https://" + q);
+    history.replaceState(null, "", location.pathname + location.hash);
+  }
+})();
 const API = HOSTED ? (localStorage.getItem("rpHelper") || "http://localhost:8080") : "";
+const VIA_PHONE_LINK = API.startsWith("https://");
 let TOKEN = HOSTED ? (localStorage.getItem("rpToken") || "") : "";
 function setToken(t) { if (!HOSTED) return; TOKEN = t || ""; if (TOKEN) localStorage.setItem("rpToken", TOKEN); else localStorage.removeItem("rpToken"); }
-const NO_HELPER = HOSTED
-  ? "البرنامج الصغير مش شغال على الكمبيوتر ده. دبل كليك على install.bat مرة واحدة (أو start.bat). ولو كروم سألك تسمح بالوصول للشبكة، اختار Allow."
-  : "السيرفر المحلي مش شغال. شغّل start.bat تاني.";
+const NO_HELPER = !HOSTED ? "السيرفر المحلي مش شغال. شغّل start.bat تاني."
+  : VIA_PHONE_LINK
+    ? "مش قادر أوصل للبرنامج على الكمبيوتر. لو دي أول مرة، دوس على الرابط اللي تحت ووافق (Advanced وبعدين Proceed). واتأكد إن الموبايل على واي فاي البيت والكمبيوتر شغال."
+    : "البرنامج الصغير مش شغال على الكمبيوتر ده. دبل كليك على install.bat مرة واحدة (أو start.bat). ولو كروم سألك تسمح بالوصول للشبكة، اختار Allow.";
+function showNoHelper() {
+  showLogin(NO_HELPER);
+  if (VIA_PHONE_LINK) { $("#trustLink").href = API + "/trust"; $("#trustBox").classList.remove("hidden"); }
+}
 function apiFetch(path, body) {
   const headers = { "Content-Type": "application/json" };
   if (TOKEN) headers["X-Panel-Token"] = TOKEN;
@@ -886,8 +900,19 @@ VIEWS.system = async (main) => {
   const linkRow = (title, url, note) => h("div", { style: "margin-bottom:10px" }, h("b", null, title), h("div", { class: "row" },
     h("code", null, url), h("button", { class: "btn small", onclick: () => { navigator.clipboard && navigator.clipboard.writeText(url).then(() => toast("اتنسخ", "ok")); } }, "نسخ")),
     note ? h("div", { class: "hint" }, note) : null);
+  // the PC's own entry in the router, to pin its IP so the phone link never changes
+  let pcDev = null;
+  if (links.lanIp) { try { pcDev = (await loadNet()).list.find((d) => d.ip === links.lanIp) || null; } catch (e) { if (e.message === "login") throw e; } }
+  const pinRow = !pcDev ? null : pcDev.statics.length
+    ? h("div", { class: "hint" }, `✅ IP الكمبيوتر (${links.lanIp}) متثبت، فاللينك مش هيتغير.`)
+    : h("div", { class: "row", style: "margin-top:6px" },
+        h("span", { class: "hint" }, `⚠️ IP الكمبيوتر (${links.lanIp}) ممكن يتغير، ولو اتغير لينك الموبايل هيبطل. ثبّته مرة واحدة:`),
+        h("button", { class: "btn small", onclick: (e) => busy(e.currentTarget, async () => { if (await pinIp(pcDev)) route(); }) }, "ثبّت IP الكمبيوتر"));
   const phoneCard = links.lan ? h("div", { class: "card" }, h("h3", null, "📲 افتح اللوحة من الموبايل"),
-    linkRow("وانت على واي فاي البيت افتح:", links.lan, "الكمبيوتر لازم يكون شغال والبرنامج الصغير شغال عليه. ضيف اللينك ده على الشاشة الرئيسية للموبايل.")) : null;
+    links.phone ? linkRow("لينك الموبايل (نفس موقع GitHub):", links.phone,
+      "ابعته لموبايلك وافتحه وانت على واي فاي البيت، وضيفه على الشاشة الرئيسية. أول مرة هيطلب منك تفتح رابط تاني وتدوس Advanced وبعدين Proceed، مرة واحدة بس.") : null,
+    linkRow(links.phone ? "أو افتح البرنامج على طول:" : "وانت على واي فاي البيت افتح:", links.lan, "الكمبيوتر لازم يكون شغال والبرنامج الصغير شغال عليه."),
+    pinRow) : null;
 
   main.replaceChildren(
     pageHead("الصيانة والأمان"),
@@ -1028,6 +1053,7 @@ $("#loginForm").addEventListener("submit", async (e) => {
     $("#routerPill").textContent = "الراوتر " + $("#lRouter").value.trim();
     showApp();
   } catch (ex) {
+    if (ex.message === NO_HELPER) { showNoHelper(); return; }
     err.textContent = ex.message;
     err.classList.remove("hidden");
   } finally { btn.disabled = false; btn.textContent = "دخول"; }
@@ -1042,10 +1068,10 @@ $("#logoutBtn").addEventListener("click", async () => { try { await call("logout
 $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") { /* keep modal: explicit buttons only */ } });
 window.addEventListener("hashchange", () => { if (!$("#app").classList.contains("hidden")) route(); });
 
-if (HOSTED) $("#hostedHint").classList.remove("hidden");
+if (HOSTED && !VIA_PHONE_LINK) $("#hostedHint").classList.remove("hidden");
 (async () => {
   // Chrome may be waiting for "Allow access to local network" - say so instead of a blank page
-  const waitTimer = HOSTED ? setTimeout(() => showLogin("كروم بيسألك فوق جنب العنوان إذا كنت تسمح للموقع يوصل للأجهزة على شبكتك. اختار Allow."), 1500) : null;
+  const waitTimer = HOSTED && !VIA_PHONE_LINK ? setTimeout(() => showLogin("كروم بيسألك فوق جنب العنوان إذا كنت تسمح للموقع يوصل للأجهزة على شبكتك. اختار Allow."), 1500) : null;
   try {
     const r = await apiFetch("status", {});
     clearTimeout(waitTimer);
@@ -1057,5 +1083,5 @@ if (HOSTED) $("#hostedHint").classList.remove("hidden");
       $("#lRouter").value = j.router; $("#routerShow").textContent = j.router;
     }
     if (j.loggedIn) showApp(); else showLogin();
-  } catch { clearTimeout(waitTimer); showLogin(NO_HELPER); }
+  } catch { clearTimeout(waitTimer); showNoHelper(); }
 })();
