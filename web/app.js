@@ -286,15 +286,40 @@ const Direct = (() => {
     if (action === "Restart" || action === "Reset") loggedIn = false;
     return res;
   });
+  // short description of a page we did not expect (title, size, first words), to diagnose other models
+  function pageInfo(html) {
+    const ent = (s) => s.replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n)).replace(/&nbsp;/g, " ");
+    const title = ent(((html.match(/<title[^>]*>([^<]*)/i) || [])[1] || "-").trim());
+    const text = ent(html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+    return `${title} · ${html.length} · ${text.slice(0, 140)}`;
+  }
+  async function logOffStale(html) {
+    try {
+      const t = html.match(TMP_RE);
+      if (t) {
+        const tok = encodeURIComponent(dec(t[1]));
+        await req("GET", `/common_page/template_token_check.lua?sessToken=${tok}`);
+        await req("POST", "/", `IF_LogOff=1&sess_token=${tok}`, { "Content-Type": FORM });
+      } else {
+        await req("POST", "/", "IF_LogOff=1", { "Content-Type": FORM });
+      }
+    } catch (e) { /* best effort */ }
+  }
   const login = (u, pw) => locked(async () => {
     loggedIn = false;
     let html = await req("GET", "/");
-    const m = html.match(/addParameter\("_sessionTOKEN",\s*"([^"]+)"\)/);
-    if (!m && !html.includes("Frm_Username")) {
+    if (!html.includes("Frm_Username")) {
       // this browser may already be signed in to the router page
       try { await loadPage("ManagDiag_LoginTimeout"); loggedIn = true; user = u; return; } catch (e) { /* not signed in */ }
-      throw new RouterErr("صفحة دخول الراوتر ده مختلفة عن اللي اللوحة تعرفها. ابعت صورة ضهر الراوتر عشان نضيف الموديل ده.");
+      // a stale session (e.g. kicked out when another device signed in): log it off and look again
+      await logOffStale(html);
+      html = await req("GET", "/");
+      if (!html.includes("Frm_Username")) {
+        throw new RouterErr("الراوتر مرجعش صفحة الدخول. لو صفحة الراوتر أو اللوحة مفتوحة على جهاز تاني، اعمل خروج منها، واقفل التابة دي وافتح صفحة الراوتر من جديد وجرب تاني. " +
+          "لو فضلت المشكلة، ابعت صورة الرسالة دي. (" + pageInfo(html) + ")");
+      }
     }
+    const m = html.match(/addParameter\("_sessionTOKEN",\s*"([^"]+)"\)/);
     const xml = await req("GET", "/function_module/login_module/login_page/logintoken_lua.lua", undefined, XHR);
     const d = new DOMParser().parseFromString(xml, "text/xml");
     const rnd = (d.getElementsByTagName("parsererror").length ? xml.replace(/<[^>]+>/g, "") : d.documentElement.textContent).trim();
