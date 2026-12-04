@@ -1044,8 +1044,11 @@ window.addEventListener("hashchange", () => { if (!$("#app").classList.contains(
 
 if (HOSTED) $("#hostedHint").classList.remove("hidden");
 (async () => {
+  // Chrome may be waiting for "Allow access to local network" - say so instead of a blank page
+  const waitTimer = HOSTED ? setTimeout(() => showLogin("كروم بيسألك فوق جنب العنوان إذا كنت تسمح للموقع يوصل للأجهزة على شبكتك. اختار Allow."), 1500) : null;
   try {
     const r = await apiFetch("status", {});
+    clearTimeout(waitTimer);
     const j = await r.json();
     if (!j.loggedIn) setToken("");
     if (j.router) {
@@ -1053,5 +1056,5 @@ if (HOSTED) $("#hostedHint").classList.remove("hidden");
       $("#lRouter").value = j.router; $("#routerShow").textContent = j.router;
     }
     if (j.loggedIn) showApp(); else showLogin();
-  } catch { showLogin(NO_HELPER); }
+  } catch { clearTimeout(waitTimer); showLogin(NO_HELPER); }
 })();
