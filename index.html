@@ -35,8 +35,8 @@
   code, .ltr { direction:ltr; unicode-bidi:embed; font-family:ui-monospace,Consolas,monospace; }
   kbd { border:1px solid var(--line); border-bottom-width:2px; border-radius:6px; padding:0 6px; font-family:inherit; background:var(--bg); }
   .note { background:var(--warn); border:1px solid var(--warnline); border-radius:12px; padding:10px 14px; margin-top:12px; font-size:15px; }
-  .tabs { display:flex; gap:8px; margin-bottom:14px; flex-wrap:wrap; }
-  .tabs button { flex:1; min-width:140px; border:1px solid var(--line); background:var(--card); color:var(--text); border-radius:12px; padding:10px; font:inherit; font-weight:700; cursor:pointer; }
+  .tabs { display:flex; gap:8px; margin-bottom:14px; }
+  .tabs button { flex:1; min-width:0; border:1px solid var(--line); background:var(--card); color:var(--text); border-radius:12px; padding:10px 4px; font:inherit; font-weight:700; cursor:pointer; white-space:nowrap; }
   .tabs button.on { background:var(--pri); color:#fff; border-color:var(--pri); }
   .hidden { display:none; }
   textarea { width:100%; height:74px; direction:ltr; font-family:ui-monospace,Consolas,monospace; font-size:12px; border:1px solid var(--line); border-radius:10px;
@@ -55,8 +55,9 @@
   </header>
 
   <div class="tabs">
-    <button id="tPc" class="on">💻 على الكمبيوتر</button>
-    <button id="tPhone">📱 على الموبايل</button>
+    <button id="tPc" class="on">💻 كمبيوتر</button>
+    <button id="tIos">🍎 آيفون</button>
+    <button id="tAnd">🤖 أندرويد</button>
   </div>
 
   <section id="pc" class="card">
@@ -77,25 +78,54 @@
     </ol>
   </section>
 
-  <section id="phone" class="card hidden">
-    <h2>مرة واحدة بس: اعمل علامة اللوحة</h2>
+  <div id="codeBox" class="card hidden">
+    <h2>الخطوة الأولى: انسخ كود اللوحة</h2>
+    <textarea id="code" readonly></textarea>
+    <button class="btn" id="copy" type="button">📋 نسخ الكود</button> <span id="copied" class="ok hidden">اتنسخ ✅</span>
+  </div>
+
+  <section id="ios" class="card hidden">
+    <h2>مرة واحدة بس: اعمل علامة اللوحة في Safari</h2>
+    <div class="muted" style="font-size:14px;margin-bottom:10px">استخدم <b>Safari</b> (مش كروم) على الآيفون.</div>
     <ol>
-      <li>انسخ الكود ده:
-        <textarea id="code" readonly></textarea>
-        <button class="btn" id="copy" type="button">نسخ الكود</button> <span id="copied" class="ok hidden">اتنسخ ✅</span></li>
-      <li>في كروم دوس على <b>⋮</b> فوق، وبعدين على النجمة <b>☆</b> عشان تحفظ الصفحة دي في العلامات.</li>
-      <li>هيظهر تحت "Bookmarked" وجنبه <b>Edit</b>. دوس عليه:
+      <li>انسخ الكود اللي فوق (زرار <b>نسخ الكود</b>).</li>
+      <li>وانت على الصفحة دي، دوس على زرار المشاركة <b>⬆️</b> (المربع اللي طالع منه سهم) تحت، واختار <b>Add Bookmark</b> وبعدين <b>Save</b>.</li>
+      <li>دوس على أيقونة العلامات <b>📖</b> (شكل كتاب مفتوح) تحت، وبعدين على <b>Edit</b>.</li>
+      <li>دوس على العلامة اللي لسه عاملها:
+        <ul>
+          <li>امسح الاسم واكتب: <b>لوحة الراوتر</b></li>
+          <li>امسح العنوان اللي تحته كله، ودوس عليه دوسة طويلة واختار <b>Paste</b> عشان تلصق الكود.</li>
+        </ul>
+        ودوس <b>Done</b>.</li>
+    </ol>
+    <h2 style="margin-top:18px">كل مرة تحب تفتح اللوحة</h2>
+    <ol>
+      <li>وانت على واي فاي البيت افتح صفحة الراوتر في Safari: <a class="btn ltr" href="https://192.168.1.1" target="_blank" rel="noopener">192.168.1.1</a>
+        <div class="muted" style="font-size:14px">لو قالك <b>This Connection Is Not Private</b>: دوس <b>Show Details</b>، وبعدين <b>visit this website</b>، وبعدين <b>Visit Website</b>. ده طبيعي في صفحات الراوتر.</div></li>
+      <li>وانت على صفحة الراوتر، دوس على أيقونة العلامات <b>📖</b> ودوس على <b>لوحة الراوتر</b>.</li>
+      <li>ادخل بيوزر وباسورد الراوتر بتاعك.</li>
+    </ol>
+  </section>
+
+  <section id="and" class="card hidden">
+    <h2>مرة واحدة بس: اعمل علامة اللوحة في كروم</h2>
+    <ol>
+      <li>انسخ الكود اللي فوق (زرار <b>نسخ الكود</b>).</li>
+      <li>دوس على <b>⋮</b> فوق، وبعدين على النجمة <b>☆</b> عشان تحفظ الصفحة دي في العلامات.</li>
+      <li>هيظهر تحت "Bookmarked" وجنبه <b>Edit</b>. دوس عليه.
+        <div class="muted" style="font-size:14px">لو اختفى: <b>⋮</b> ← <b>Bookmarks</b> ← النقط <b>⋮</b> جنب العلامة ← <b>Edit</b>.</div>
         <ul>
           <li>في الاسم اكتب: <b>لوحة الراوتر</b></li>
           <li>في الـ URL امسح اللي مكتوب والصق الكود اللي نسخته.</li>
         </ul>
-        واحفظ.</li>
+        وارجع بالسهم عشان يتحفظ.</li>
     </ol>
     <h2 style="margin-top:18px">كل مرة تحب تفتح اللوحة</h2>
     <ol>
       <li>وانت على واي فاي البيت افتح صفحة الراوتر: <a class="btn ltr" href="https://192.168.1.1" target="_blank" rel="noopener">192.168.1.1</a>
         <div class="muted" style="font-size:14px">لو قالك إن الاتصال مش آمن، دوس <b>Advanced</b> وبعدين <b>Proceed</b>.</div></li>
-      <li>دوس على خانة العنوان فوق واكتب <b>لوحة</b>، هتلاقي العلامة <b>⭐ لوحة الراوتر</b> في الاقتراحات. دوس عليها.</li>
+      <li>دوس على خانة العنوان فوق، امسح اللي فيها واكتب <b>لوحة</b>. هتلاقي <b>⭐ لوحة الراوتر</b> في الاقتراحات، دوس عليها.
+        <div class="muted" style="font-size:14px">لازم تفتحها من خانة العنوان كده. لو فتحتها من قايمة العلامات مش هتشتغل.</div></li>
       <li>ادخل بيوزر وباسورد الراوتر بتاعك.</li>
     </ol>
   </section>
@@ -130,15 +160,19 @@
     if (navigator.clipboard) navigator.clipboard.writeText(BM).then(done, function () { t.select(); document.execCommand("copy"); done(); });
     else { t.select(); document.execCommand("copy"); done(); }
   });
-  function tab(phone) {
-    document.getElementById("pc").classList.toggle("hidden", phone);
-    document.getElementById("phone").classList.toggle("hidden", !phone);
-    document.getElementById("tPc").classList.toggle("on", !phone);
-    document.getElementById("tPhone").classList.toggle("on", phone);
+  function tab(which) {
+    ["pc", "ios", "and"].forEach(function (k) {
+      document.getElementById(k).classList.toggle("hidden", k !== which);
+      document.getElementById("t" + k[0].toUpperCase() + k.slice(1)).classList.toggle("on", k === which);
+    });
+    document.getElementById("codeBox").classList.toggle("hidden", which === "pc");
   }
-  document.getElementById("tPc").onclick = function () { tab(false); };
-  document.getElementById("tPhone").onclick = function () { tab(true); };
-  if (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)) tab(true);
+  document.getElementById("tPc").onclick = function () { tab("pc"); };
+  document.getElementById("tIos").onclick = function () { tab("ios"); };
+  document.getElementById("tAnd").onclick = function () { tab("and"); };
+  var ua = navigator.userAgent;
+  if (/iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) tab("ios");
+  else if (/Android/i.test(ua)) tab("and");
 </script>
 </body>
 </html>
