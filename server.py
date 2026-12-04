@@ -44,8 +44,8 @@ ACTIONS = {"Apply", "Delete", "Restart", "Reset"}
 SKIP_LUAS = re.compile(r"Query_AccessDevice|Prevent|Upgrade_Query|Diagnosis\w*Req|queryDir|template_token")
 # websites allowed to use this panel from the browser (the GitHub Pages copy of the page)
 ALLOWED_ORIGINS = {o.strip().rstrip("/") for o in
-                   os.environ.get("PANEL_ORIGINS", "https://eyad-111.github.io").split(",") if o.strip()}
-SITE_URL = os.environ.get("PANEL_SITE", "https://eyad-111.github.io/router-panel/web/")
+                   os.environ.get("PANEL_ORIGINS", "https://su2sxw2.github.io").split(",") if o.strip()}
+SITE_URL = os.environ.get("PANEL_SITE", "https://su2sxw2.github.io/router-panel/web/")
 CERT_FILE = os.path.join(HERE, "panel_cert.pem")   # self-signed, for HTTPS on the home network (phone)
 KEY_FILE = os.path.join(HERE, "panel_key.pem")
 HTTPS_PORT = None                                   # set in main() when the HTTPS server is up

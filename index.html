@@ -3,63 +3,130 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#4f46e5">
-<title>لوحة الراوتر</title>
+<meta name="theme-color" content="#0c0e13">
+<meta name="color-scheme" content="dark">
+<title>لوحة الراوتر السهلة · تحكم في راوترك بالعربي</title>
+<meta name="description" content="واجهة عربية بسيطة بدل صفحة الراوتر المعقدة: شوف مين على الواي فاي، اقطع النت عن أي جهاز، وغيّر باسورد الواي فاي. مجانية ومن غير تسطيب.">
+<meta property="og:title" content="لوحة الراوتر السهلة">
+<meta property="og:description" content="تحكم في راوترك بالعربي: الأجهزة، الواي فاي، وحالة النت. مجانية ومن غير تسطيب.">
+<meta property="og:type" content="website">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234f46e5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.55a11 11 0 0 1 14.08 0'/%3E%3Cpath d='M1.42 9a16 16 0 0 1 21.16 0'/%3E%3Cpath d='M8.53 16.11a6 6 0 0 1 6.95 0'/%3E%3Ccircle cx='12' cy='20' r='1'/%3E%3C/svg%3E">
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238e96d6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.55a11 11 0 0 1 14.08 0'/%3E%3Cpath d='M1.42 9a16 16 0 0 1 21.16 0'/%3E%3Cpath d='M8.53 16.11a6 6 0 0 1 6.95 0'/%3E%3Ccircle cx='12' cy='20' r='1'/%3E%3C/svg%3E">
 <style>
-  :root { --bg:#f5f6fb; --card:#fff; --text:#1e2033; --muted:#646a85; --line:#e3e5ef; --pri:#4f46e5; --pri2:#eef0ff; --ok:#0f9d58; --warn:#fff6e0; --warnline:#f3d48a; }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg:#0f1120; --card:#181b2e; --text:#e9ebf7; --muted:#9aa0bd; --line:#2a2e48; --pri:#818cf8; --pri2:#22264a; --warn:#2b2614; --warnline:#5c4d1d; }
+  :root {
+    color-scheme: dark;
+    --bg:#0c0e13; --surface:#13161d; --surface-2:#191c25; --border:#232733; --border-2:#2c3140;
+    --text:#e3e5eb; --muted:#868c9b; --pri:#8e96d6; --pri-soft:rgba(142,150,214,.12);
+    --grad:linear-gradient(135deg,#4c5397,#5d5a99); --ok:#62b99a; --warn:#d4ae62; --bad:#d97b86;
   }
-  * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--text); font-family:Cairo,system-ui,sans-serif; line-height:1.75; }
-  .wrap { max-width:760px; margin:0 auto; padding:28px 18px 60px; }
-  header { text-align:center; margin-bottom:22px; }
-  header svg { width:54px; height:54px; stroke:var(--pri); fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
-  h1 { margin:6px 0 2px; font-size:28px; }
+  * { box-sizing:border-box; }
+  html { scroll-behavior:smooth; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:Cairo,system-ui,sans-serif; line-height:1.75; overflow-x:hidden; -webkit-font-smoothing:antialiased; }
+  a { color:var(--pri); }
+  ::selection { background:rgba(142,150,214,.3); }
+
+  /* background: soft aurora + faint grid */
+  .bg { position:fixed; inset:0; z-index:-1; pointer-events:none; overflow:hidden; }
+  .bg span { position:absolute; border-radius:50%; filter:blur(90px); opacity:.5; animation:drift 22s ease-in-out infinite alternate; }
+  .bg span:nth-child(1) { width:520px; height:520px; background:#262c5c; top:-180px; right:-120px; }
+  .bg span:nth-child(2) { width:420px; height:420px; background:#2a2440; top:30%; left:-160px; animation-delay:-7s; }
+  .bg span:nth-child(3) { width:380px; height:380px; background:#17303a; bottom:-160px; right:20%; animation-delay:-14s; }
+  .bg::after { content:""; position:absolute; inset:0; opacity:.25;
+    background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);
+    background-size:44px 44px; mask-image:radial-gradient(ellipse at 50% 0%,#000 30%,transparent 75%); -webkit-mask-image:radial-gradient(ellipse at 50% 0%,#000 30%,transparent 75%); }
+  @keyframes drift { to { transform:translate(40px,30px) scale(1.08); } }
+
+  .wrap { max-width:880px; margin:0 auto; padding:0 18px 48px; }
+
+  /* top bar */
+  .top { display:flex; align-items:center; justify-content:space-between; padding:18px 0; }
+  .brand { display:flex; align-items:center; gap:10px; font-weight:800; font-size:17px; color:var(--text); text-decoration:none; }
+  .logo { width:36px; height:36px; border-radius:11px; background:var(--grad); display:grid; place-items:center; box-shadow:0 6px 20px rgba(76,83,151,.35); }
+  .logo svg { width:20px; height:20px; stroke:#fff; fill:none; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
+  .gh { display:inline-flex; align-items:center; gap:7px; color:var(--muted); text-decoration:none; font-size:14px; font-weight:700; border:1px solid var(--border); border-radius:999px; padding:6px 14px; background:rgba(19,22,29,.6); transition:.2s; }
+  .gh:hover { color:var(--text); border-color:var(--border-2); }
+  .gh svg { width:16px; height:16px; fill:currentColor; }
+
+  /* hero */
+  .hero { text-align:center; padding:34px 0 26px; }
+  .chip { display:inline-flex; align-items:center; gap:8px; font-size:13px; font-weight:700; color:var(--pri); background:var(--pri-soft); border:1px solid rgba(142,150,214,.22); border-radius:999px; padding:5px 14px; }
+  .chip::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--ok); box-shadow:0 0 0 0 rgba(98,185,154,.6); animation:breathe 2.4s infinite; }
+  @keyframes breathe { 70% { box-shadow:0 0 0 7px rgba(98,185,154,0); } 100% { box-shadow:0 0 0 0 rgba(98,185,154,0); } }
+  h1 { font-size:clamp(32px,6vw,50px); line-height:1.25; margin:18px 0 10px; font-weight:900; letter-spacing:-.5px; }
+  h1 em { font-style:normal; background:linear-gradient(90deg,#aab1ea,#8e96d6 45%,#9db8cf); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .lead { color:var(--muted); font-size:18px; max-width:560px; margin:0 auto 24px; }
+  .cta { display:inline-flex; align-items:center; gap:10px; background:var(--grad); color:#fff; text-decoration:none; font-weight:800; font-size:17px; padding:13px 28px; border-radius:14px; box-shadow:0 10px 30px rgba(76,83,151,.35); position:relative; overflow:hidden; transition:transform .2s; }
+  .cta:hover { transform:translateY(-2px); }
+  .cta::after { content:""; position:absolute; inset:0; background:linear-gradient(110deg,transparent 30%,rgba(255,255,255,.12) 50%,transparent 70%); transform:translateX(-100%); animation:shine 4s infinite; }
+  @keyframes shine { 60%,100% { transform:translateX(100%); } }
+  .trust { display:flex; justify-content:center; flex-wrap:wrap; gap:8px 20px; margin-top:18px; color:var(--muted); font-size:14px; }
+  .trust span::before { content:"✓"; color:var(--ok); font-weight:900; margin-inline-end:6px; }
+
+  .feats { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin:8px 0 34px; }
+  .feat { background:rgba(19,22,29,.7); border:1px solid var(--border); border-radius:16px; padding:16px; backdrop-filter:blur(10px); transition:border-color .2s, transform .2s; }
+  .feat:hover { border-color:var(--border-2); transform:translateY(-2px); }
+  .feat i { width:38px; height:38px; border-radius:11px; display:grid; place-items:center; background:color-mix(in srgb,var(--c) 14%,transparent); margin-bottom:8px; }
+  .feat i svg { width:20px; height:20px; stroke:var(--c); fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  .feat b { display:block; font-size:16px; }
+  .feat p { margin:2px 0 0; color:var(--muted); font-size:14px; line-height:1.6; }
+
+  /* sections */
+  .sec-title { display:flex; align-items:baseline; gap:10px; margin:0 0 12px; }
+  .sec-title h2 { margin:0; font-size:24px; font-weight:800; }
+  .sec-title span { color:var(--muted); font-size:14px; }
   h2 { margin:0 0 10px; font-size:20px; }
+  h3 { margin:0 0 8px; font-size:18px; }
   .muted { color:var(--muted); }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:20px; margin-bottom:16px; }
-  ol { margin:0; padding-inline-start:22px; }
-  li { margin-bottom:12px; }
-  li:last-child { margin-bottom:0; }
-  .bm { display:inline-flex; align-items:center; gap:8px; background:var(--pri); color:#fff; text-decoration:none; font-weight:800;
-        padding:12px 22px; border-radius:999px; font-size:18px; cursor:grab; box-shadow:0 6px 18px rgba(79,70,229,.35); user-select:none; }
-  .bm:active { cursor:grabbing; }
-  .center { text-align:center; margin:14px 0 6px; }
-  .btn { display:inline-block; border:1px solid var(--line); background:var(--pri2); color:var(--text); text-decoration:none; border-radius:10px;
-         padding:6px 14px; font:inherit; font-weight:700; cursor:pointer; }
+  .card { background:rgba(19,22,29,.78); border:1px solid var(--border); border-radius:18px; padding:22px; margin-bottom:16px; backdrop-filter:blur(12px); }
+  .card.anim { animation:rise .35s ease both; }
+  @keyframes rise { from { opacity:0; transform:translateY(8px); } }
+  .hidden { display:none !important; }
+
+  .tabs { display:flex; gap:4px; padding:4px; margin-bottom:14px; background:var(--surface); border:1px solid var(--border); border-radius:14px; }
+  .tabs button { flex:1; min-width:0; border:0; background:transparent; color:var(--muted); border-radius:10px; padding:10px 4px; font:inherit; font-weight:700; cursor:pointer; white-space:nowrap; transition:.2s; display:flex; align-items:center; justify-content:center; gap:7px; }
+  .tabs button svg { width:18px; height:18px; stroke:currentColor; fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  .tabs button:hover { color:var(--text); }
+  .tabs button.on { background:var(--surface-2); color:var(--text); box-shadow:inset 0 0 0 1px var(--border-2), 0 4px 14px rgba(0,0,0,.25); }
+
+  /* numbered steps */
+  .steps { list-style:none; margin:0; padding:0; counter-reset:s; }
+  .steps > li { counter-increment:s; position:relative; padding-inline-start:44px; margin-bottom:16px; }
+  .steps > li:last-child { margin-bottom:0; }
+  .steps > li::before { content:counter(s); position:absolute; inset-inline-start:0; top:1px; width:30px; height:30px; border-radius:9px; background:var(--pri-soft); color:var(--pri); font-weight:800; display:grid; place-items:center; font-size:15px; }
+  .phase { font-size:13px; font-weight:800; color:var(--pri); letter-spacing:.3px; margin:0 0 10px; display:flex; align-items:center; gap:8px; }
+  .phase::after { content:""; flex:1; height:1px; background:var(--border); }
+
+  .bm { display:inline-flex; align-items:center; gap:9px; background:var(--grad); color:#fff; text-decoration:none; font-weight:800;
+        padding:13px 26px; border-radius:14px; font-size:18px; cursor:grab; user-select:none; box-shadow:0 0 0 1px rgba(255,255,255,.08) inset, 0 10px 30px rgba(76,83,151,.4); animation:float 3s ease-in-out infinite; }
+  .bm:active { cursor:grabbing; animation:none; }
+  @keyframes float { 50% { transform:translateY(-3px); } }
+  .center { text-align:center; margin:16px 0 6px; }
+  .btn { display:inline-block; border:1px solid var(--border-2); background:var(--surface-2); color:var(--text); text-decoration:none; border-radius:10px; padding:3px 12px; font:inherit; font-weight:700; cursor:pointer; }
+  .btn:hover { border-color:var(--pri); }
   code, .ltr { direction:ltr; unicode-bidi:embed; font-family:ui-monospace,Consolas,monospace; }
-  kbd { border:1px solid var(--line); border-bottom-width:2px; border-radius:6px; padding:0 6px; font-family:inherit; background:var(--bg); }
-  .note { background:var(--warn); border:1px solid var(--warnline); border-radius:12px; padding:10px 14px; margin-top:12px; font-size:15px; }
-  .tabs { display:flex; gap:8px; margin-bottom:14px; }
-  .tabs button { flex:1; min-width:0; border:1px solid var(--line); background:var(--card); color:var(--text); border-radius:12px; padding:10px 4px; font:inherit; font-weight:700; cursor:pointer; white-space:nowrap; }
-  .tabs button.on { background:var(--pri); color:#fff; border-color:var(--pri); }
-  .hidden { display:none; }
-  textarea { width:100%; height:74px; direction:ltr; font-family:ui-monospace,Consolas,monospace; font-size:12px; border:1px solid var(--line); border-radius:10px;
-             padding:8px; background:var(--bg); color:var(--text); resize:none; }
-  .ok { color:var(--ok); font-weight:700; }
-  /* ---- step-by-step guide (phones) ---- */
+  kbd { border:1px solid var(--border-2); border-bottom-width:2px; border-radius:6px; padding:0 7px; font-family:inherit; font-size:14px; background:var(--surface-2); }
+  .small { font-size:14px; }
+
+  /* step-by-step guide (phones) */
   .wiz-top { display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; font-size:14px; }
-  .dots span { width:9px; height:9px; border-radius:50%; background:var(--line); display:inline-block; margin:0 3px; }
-  .dots span.on { background:var(--pri); }
+  .dots span { width:8px; height:8px; border-radius:99px; background:var(--border-2); display:inline-block; margin:0 3px; transition:.3s; }
+  .dots span.on { background:var(--pri); width:20px; }
   .wiz h2 { font-size:23px; margin:4px 0 0; }
-  .vis { display:flex; align-items:center; justify-content:center; gap:10px; flex-wrap:wrap; margin:14px 0; padding:16px 10px; background:var(--bg); border-radius:14px; }
-  .arrow { font-size:26px; color:var(--muted); font-weight:800; display:inline-block; }
+  .vis { display:flex; align-items:center; justify-content:center; gap:12px; flex-wrap:wrap; margin:14px 0; padding:20px 10px; background:radial-gradient(ellipse at 50% 0%,rgba(142,150,214,.08),transparent 70%),var(--bg); border:1px solid var(--border); border-radius:16px; }
+  .arrow { font-size:24px; color:var(--muted); font-weight:800; display:inline-block; }
   @media (max-width:600px) { .vis { flex-direction:column; } .arrow { transform:rotate(-90deg); line-height:1; } }
   .say { font-size:17px; }
-  .say ol { padding-inline-start:24px; }
+  .say ol { padding-inline-start:24px; margin:0 0 8px; }
   .say li { margin-bottom:10px; }
   .say .alt { font-size:14px; color:var(--muted); display:block; }
   .nav { display:flex; gap:10px; margin-top:16px; }
-  .nav button { flex:1; padding:13px; border-radius:12px; font:inherit; font-weight:800; font-size:17px; cursor:pointer; border:1px solid var(--line); background:var(--card); color:var(--text); }
-  .nav button.next { background:var(--pri); color:#fff; border-color:var(--pri); flex:2; }
-  .bigbtn { display:block; width:100%; padding:16px; border-radius:14px; border:0; background:var(--pri); color:#fff; font:inherit; font-weight:800; font-size:20px; cursor:pointer; text-align:center; text-decoration:none; }
-  .bigbtn.done { background:var(--ok); }
-  .phone { width:150px; height:236px; border:4px solid #3a3d52; border-radius:24px; background:#fff; color:#111; display:flex; flex-direction:column; overflow:hidden; direction:ltr; font-size:11px; font-family:system-ui,sans-serif; }
+  .nav button { flex:1; padding:13px; border-radius:12px; font:inherit; font-weight:800; font-size:17px; cursor:pointer; border:1px solid var(--border-2); background:var(--surface-2); color:var(--text); }
+  .nav button.next { background:var(--grad); color:#fff; border-color:transparent; flex:2; }
+  .bigbtn { display:block; width:100%; padding:15px; border-radius:14px; border:0; background:var(--grad); color:#fff; font:inherit; font-weight:800; font-size:19px; cursor:pointer; text-align:center; text-decoration:none; box-shadow:0 8px 24px rgba(76,83,151,.3); }
+  .bigbtn.done { background:linear-gradient(135deg,#3f7f69,#4b8f78); }
+  .phone { width:150px; height:236px; border:5px solid #262a36; outline:1px solid #353a48; border-radius:26px; background:#fff; color:#111; display:flex; flex-direction:column; overflow:hidden; direction:ltr; font-size:11px; font-family:system-ui,sans-serif; box-shadow:0 14px 34px rgba(0,0,0,.45); }
   .phone .scr { flex:1; padding:10px 8px; overflow:hidden; }
   .phone .bar { display:flex; align-items:center; gap:4px; padding:7px 6px; background:#ececf1; }
   .phone .pill { flex:1; background:#dcdce4; border-radius:10px; padding:4px 6px; text-align:center; white-space:nowrap; overflow:hidden; font-size:10px; }
@@ -69,75 +136,199 @@
   .phone .sug { background:#f3f3f7; border-radius:8px; padding:6px; margin-top:4px; font-size:11px; direction:rtl; }
   .tile { display:inline-flex; flex-direction:column; align-items:center; gap:2px; font-size:10px; padding:3px; }
   .tile b { width:40px; height:40px; border-radius:10px; background:#e6e8ff; display:flex; align-items:center; justify-content:center; font-size:19px; }
-  .tap { outline:3px solid #ef4444; outline-offset:1px; border-radius:10px; animation:pulse 1.3s infinite; }
-  @keyframes pulse { 0% { box-shadow:0 0 0 0 rgba(239,68,68,.55); } 100% { box-shadow:0 0 0 12px rgba(239,68,68,0); } }
-  .menu { width:178px; background:#fff; color:#111; border-radius:14px; box-shadow:0 4px 18px rgba(0,0,0,.18); direction:ltr; font-size:13px; overflow:hidden; font-family:system-ui,sans-serif; }
+  .tap { outline:3px solid #e0707c; outline-offset:1px; border-radius:10px; animation:pulse 1.4s infinite; }
+  @keyframes pulse { 0% { box-shadow:0 0 0 0 rgba(224,112,124,.55); } 100% { box-shadow:0 0 0 12px rgba(224,112,124,0); } }
+  .menu { width:178px; background:#fff; color:#111; border-radius:14px; box-shadow:0 10px 28px rgba(0,0,0,.4); direction:ltr; font-size:13px; overflow:hidden; font-family:system-ui,sans-serif; }
   .menu div { padding:9px 12px; border-bottom:1px solid #eee; display:flex; justify-content:space-between; gap:8px; }
   .menu div:last-child { border-bottom:0; }
-  .menu .tap { outline-offset:-3px; background:#fff0f0; font-weight:700; }
+  .menu .tap { outline-offset:-3px; background:#fff0f1; font-weight:700; }
   .menu.icons div { justify-content:space-around; font-size:16px; }
   .menu.icons span { padding:2px 6px; }
   .menu small { color:#888; display:block; font-size:10px; }
-  .hint-tag { background:#ef4444; color:#fff; border-radius:8px; padding:2px 8px; font-size:13px; font-weight:700; }
-  footer { text-align:center; font-size:14px; }
-  footer a { color:var(--pri); }
+  .hint-tag { background:#e0707c; color:#fff; border-radius:8px; padding:2px 8px; font-size:13px; font-weight:700; }
+
+  /* routers */
+  .rt { display:grid; gap:8px; }
+  .rt > div { display:flex; align-items:center; gap:12px; padding:11px 14px; background:var(--surface); border:1px solid var(--border); border-radius:12px; }
+  .rt b { font-size:15px; direction:ltr; unicode-bidi:isolate; }
+  .rt small { color:var(--muted); font-size:13px; display:block; line-height:1.5; }
+  .rt .info { flex:1; min-width:0; }
+  .badge { flex:none; font-size:12px; font-weight:800; padding:3px 10px; border-radius:999px; background:color-mix(in srgb,var(--c) 14%,transparent); color:var(--c); border:1px solid color-mix(in srgb,var(--c) 28%,transparent); }
+  .isp { margin-top:12px; font-size:14px; color:var(--muted); }
+  .isp bdi { font-family:ui-monospace,Consolas,monospace; color:var(--text); background:var(--surface-2); border:1px solid var(--border); border-radius:6px; padding:0 6px; }
+
+  /* FAQ */
+  details { border-top:1px solid var(--border); padding:12px 0; }
+  details:first-of-type { border-top:0; padding-top:0; }
+  summary { cursor:pointer; font-weight:700; list-style:none; display:flex; justify-content:space-between; gap:12px; align-items:center; }
+  summary::-webkit-details-marker { display:none; }
+  summary::after { content:"+"; color:var(--pri); font-size:22px; font-weight:400; line-height:1; transition:transform .2s; }
+  details[open] summary::after { transform:rotate(45deg); }
+  details p, details ul { color:var(--muted); margin:8px 0 0; font-size:15px; }
+  details ul { padding-inline-start:20px; }
+
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  .grid2 .card { margin-bottom:0; }
+  .grid2 + .card, .grid2 + section { margin-top:16px; }
+  .shield { display:flex; gap:12px; align-items:flex-start; }
+  .shield i { flex:none; width:38px; height:38px; border-radius:11px; display:grid; place-items:center; background:rgba(98,185,154,.12); }
+  .shield i svg { width:20px; height:20px; stroke:var(--ok); fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  .shield ul { margin:0; padding-inline-start:18px; color:var(--muted); font-size:15px; }
+  .shield li { margin-bottom:4px; }
+
+  footer { border-top:1px solid var(--border); margin-top:28px; padding-top:20px; text-align:center; font-size:14px; color:var(--muted); }
+  footer .links { display:flex; justify-content:center; flex-wrap:wrap; gap:6px 18px; margin-bottom:10px; }
+  footer a { color:var(--muted); text-decoration:none; font-weight:700; }
+  footer a:hover { color:var(--text); }
+  .disc { font-size:13px; max-width:640px; margin:0 auto; line-height:1.7; opacity:.85; }
+
+  @media (max-width:700px) {
+    .feats { grid-template-columns:1fr; }
+    .feat { display:flex; gap:12px; align-items:flex-start; }
+    .feat i { flex:none; margin:0; }
+    .grid2 { grid-template-columns:1fr; }
+    .hero { padding-top:18px; }
+    .lead { font-size:16px; }
+    .card { padding:18px; }
+    .gh span { display:none; }
+  }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation:none !important; transition:none !important; } }
 </style>
 </head>
 <body>
+<div class="bg" aria-hidden="true"><span></span><span></span><span></span></div>
 <div class="wrap">
-  <header>
-    <svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>
-    <h1>لوحة الراوتر السهلة</h1>
-    <div class="muted">واجهة عربية بسيطة بدل صفحة الراوتر المعقدة. من غير ما تسطب أي حاجة.</div>
+  <nav class="top">
+    <a class="brand" href="#">
+      <span class="logo"><svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg></span>
+      لوحة الراوتر
+    </a>
+    <a class="gh" id="ghLink" href="#" target="_blank" rel="noopener"><svg viewBox="0 0 16 16"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg><span>الكود مفتوح</span></a>
+  </nav>
+
+  <header class="hero">
+    <span class="chip">مجانية · من غير تسطيب · بالعربي</span>
+    <h1>تحكم في الراوتر بتاعك<br><em>من غير وجع دماغ</em></h1>
+    <p class="lead">واجهة عربية بسيطة بدل صفحة الراوتر المعقدة. تشوف مين على الواي فاي، تقطع النت عن أي جهاز، وتغيّر الباسورد في ثواني.</p>
+    <a class="cta" href="#start">ابدأ في دقيقة <span aria-hidden="true">←</span></a>
+    <div class="trust"><span>بتشتغل من المتصفح</span><span>الباسورد بيروح للراوتر بس</span><span>كمبيوتر وموبايل</span></div>
   </header>
 
-  <div class="tabs">
-    <button id="tPc" class="on">💻 كمبيوتر</button>
-    <button id="tIos">🍎 آيفون</button>
-    <button id="tAnd">🤖 أندرويد</button>
+  <div class="feats">
+    <div class="feat" style="--c:#8e96d6"><i><svg viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></svg></i><div><b>مين على الواي فاي</b><p>كل جهاز متصل باسمه، واقطع النت عن أي حد بدوسة.</p></div></div>
+    <div class="feat" style="--c:#78a9c4"><i><svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg></i><div><b>الواي فاي</b><p>غيّر اسم الشبكة والباسورد، أو اخفيها.</p></div></div>
+    <div class="feat" style="--c:#6fb59b"><i><svg viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></i><div><b>حالة النت</b><p>السرعة الحقيقية للخط، ومواعيد قطع النت للعيال.</p></div></div>
   </div>
 
-  <section id="pc" class="card">
-    <h2>مرة واحدة بس: اعمل علامة اللوحة</h2>
-    <ol>
+  <div class="sec-title" id="start"><h2>ابدأ</h2><span>اختار جهازك</span></div>
+  <div class="tabs" role="tablist">
+    <button id="tPc" class="on" type="button"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>كمبيوتر</button>
+    <button id="tIos" type="button"><svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg>آيفون</button>
+    <button id="tAnd" type="button"><svg viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></svg>أندرويد</button>
+  </div>
+
+  <section id="pc" class="card anim">
+    <p class="phase">مرة واحدة بس</p>
+    <ol class="steps">
       <li>لو شريط العلامات (Bookmarks bar) مش ظاهر فوق، دوس <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>B</kbd>.</li>
       <li>اسحب الزرار ده بالماوس وحطه على شريط العلامات:
         <div class="center"><a class="bm" id="bm" href="#">📶 لوحة الراوتر</a></div>
-        <div class="muted" style="text-align:center;font-size:14px">اسحبه، متدوسش عليه هنا.</div>
+        <div class="muted small" style="text-align:center">اسحبه، متدوسش عليه هنا.</div>
       </li>
     </ol>
-    <h2 style="margin-top:18px">كل مرة تحب تفتح اللوحة</h2>
-    <ol>
+    <p class="phase" style="margin-top:22px">كل مرة تحب تفتح اللوحة</p>
+    <ol class="steps">
       <li>افتح صفحة الراوتر: <a class="btn ltr" href="https://192.168.1.1" target="_blank" rel="noopener">192.168.1.1</a>
-        <div class="muted" style="font-size:14px">لو كروم قالك إن الاتصال مش آمن، دوس <b>Advanced</b> وبعدين <b>Proceed</b>. ده طبيعي في صفحات الراوتر.</div></li>
+        <div class="muted small">لو كروم قالك إن الاتصال مش آمن، دوس <b>Advanced</b> وبعدين <b>Proceed</b>. ده طبيعي في صفحات الراوتر.</div></li>
       <li>وانت على صفحة الراوتر، دوس على علامة <b>📶 لوحة الراوتر</b> اللي فوق.</li>
       <li>اللوحة هتفتح مكان صفحة الراوتر. ادخل بيوزر وباسورد الراوتر بتاعك (نفس اللي بتدخل بيهم صفحة الراوتر).</li>
     </ol>
   </section>
 
-  <section id="ios" class="card wiz hidden"></section>
-  <section id="and" class="card wiz hidden"></section>
+  <section id="ios" class="card wiz anim hidden"></section>
+  <section id="and" class="card wiz anim hidden"></section>
 
+  <div class="sec-title" style="margin-top:30px"><h2>الراوترات المدعومة</h2></div>
   <div class="card">
-    <h2>معلومات مهمة</h2>
-    <ul style="margin:0;padding-inline-start:22px">
-      <li>اللوحة بتكلم الراوتر بتاعك مباشرة من المتصفح. الباسورد مش بيروح لأي مكان غير الراوتر.</li>
-      <li>أي تغيير بتعمله بيتنفذ على الراوتر نفسه بجد.</li>
-      <li>شغالة كاملة مع <b>ZTE H188A</b> و<b>H168N</b>، ودول راوترات وي وفودافون وأورنج واتصالات. وبشكل تجريبي (الأجهزة، باسورد الواي فاي، الريستارت) مع <b>Huawei HG630 V2</b> و<b>HG633</b> و<b>DG8045</b> وراوتر الفايبر <b>HG8145V5</b>. موديلات زي <b>ZTE H108N</b> و<b>TP-Link VN020</b> لسه مش مدعومة، ولو دوست العلامة على راوتر منهم هتقولك وتديك زرار تنسخ بيه معلوماته وتبعتها.</li>
-      <li>لو صفحة الراوتر عندك عنوانها مختلف (مكتوب على ضهر الراوتر جنب URL)، افتحه هو بدل 192.168.1.1 ودوس العلامة عادي.</li>
-      <li>لو <span class="ltr">https://192.168.1.1</span> مفتحتش خالص، جرب <a class="ltr" href="http://192.168.1.1" target="_blank" rel="noopener">http://192.168.1.1</a>.</li>
-    </ul>
-    <div class="note">ابعت لينك الصفحة دي لأي حد عايز يستخدم اللوحة على الراوتر بتاعه، وهو يعمل نفس الخطوات.</div>
+    <div class="rt">
+      <div><div class="info"><b>ZTE ZXHN H188A</b><small>وي، فودافون، أورنج، اتصالات</small></div><span class="badge" style="--c:#62b99a">كاملة</span></div>
+      <div><div class="info"><b>ZTE ZXHN H168N V3</b><small>وي، فودافون، أورنج، اتصالات</small></div><span class="badge" style="--c:#62b99a">كاملة</span></div>
+      <div><div class="info"><b>Huawei HG630 V2 · HG633 · DG8045</b><small>الأجهزة، حالة النت، باسورد الواي فاي (قراءة)، الريستارت</small></div><span class="badge" style="--c:#d4ae62">تجريبي</span></div>
+      <div><div class="info"><b>Huawei HG8145V5 · HG8245</b><small>راوترات الفايبر: الأجهزة المتصلة بس</small></div><span class="badge" style="--c:#d4ae62">تجريبي</span></div>
+      <div><div class="info"><b>ZTE H108N · TP-Link VN020 · Huawei HG531</b><small>لو دوست العلامة على واحد منهم هتقولك، وتديك زرار تنسخ بيه معلومات الراوتر عشان يتضاف</small></div><span class="badge" style="--c:#868c9b">لسه</span></div>
+    </div>
+    <div class="isp">اسم المستخدم بيختلف حسب الشركة: وي <bdi>admin</bdi> · فودافون <bdi>vodafone</bdi> · أورنج واتصالات <bdi>user</bdi>. والباسورد غالبًا مكتوب على ضهر الراوتر.</div>
   </div>
 
-  <footer class="muted">
-    عندك البرنامج الصغير شغال على الكمبيوتر؟ <a href="web/">افتح اللوحة من هنا</a> ·
-    <a href="https://github.com/Eyad-111/router-panel">الكود على GitHub</a>
+  <div class="grid2">
+    <div class="card">
+      <div class="shield">
+        <i><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg></i>
+        <div>
+          <h3>الأمان والخصوصية</h3>
+          <ul>
+            <li>اللوحة بتكلم الراوتر مباشرة من المتصفح. الباسورد مش بيروح لأي سيرفر.</li>
+            <li>مفيش حسابات ولا تسجيل ولا إعلانات ولا تتبع.</li>
+            <li>الكود كله مفتوح على GitHub لأي حد يراجعه.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>قبل ما تبدأ</h3>
+      <ul class="muted" style="margin:0;padding-inline-start:18px;font-size:15px">
+        <li style="margin-bottom:4px">لازم تكون متصل بالراوتر (واي فاي أو كابل).</li>
+        <li style="margin-bottom:4px">أي تغيير بتعمله بيتنفذ على الراوتر نفسه بجد.</li>
+        <li>استخدمها على الراوتر بتاعك أو بإذن صاحبه بس.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="sec-title" style="margin-top:30px"><h2>أسئلة</h2></div>
+  <div class="card">
+    <details>
+      <summary>صفحة الراوتر مش بتفتح على 192.168.1.1</summary>
+      <p>العنوان الصح مكتوب على ضهر الراوتر جنب كلمة URL أو Gateway. افتحه هو، وبعدين دوس العلامة عادي. ولو <span class="ltr">https://192.168.1.1</span> مفتحتش خالص، جرب <a class="ltr" href="http://192.168.1.1" target="_blank" rel="noopener">http://192.168.1.1</a>.</p>
+    </details>
+    <details>
+      <summary>دوست العلامة ومحصلش حاجة</summary>
+      <p>لازم تدوسها وانت فاتح صفحة الراوتر نفسها، مش الصفحة دي. ولو لسه مفيش حاجة، اتأكد إن النت شغال، لأن اللوحة بتتحمّل من النت أول مرة.</p>
+    </details>
+    <details>
+      <summary>اللوحة بتقولي إن الراوتر مش مدعوم</summary>
+      <p>دوس «انسخ معلومات الراوتر» وابعتها في <a id="issuesLink" href="#" target="_blank" rel="noopener">صفحة الاقتراحات على GitHub</a>. المعلومات دي عن شكل صفحة الراوتر بس، مفيهاش أي باسورد، وبيها يتضاف الراوتر.</p>
+    </details>
+    <details>
+      <summary>هل ده بيبوظ الراوتر أو بيغيّر حاجة لوحده؟</summary>
+      <p>لأ. اللوحة بتعمل نفس اللي صفحة الراوتر الأصلية بتعمله بالظبط، ومش بتغيّر أي حاجة غير لما انت تدوس حفظ. والحاجات الخطيرة زي ضبط المصنع بتسألك الأول.</p>
+    </details>
+    <details>
+      <summary>محتاج أسطب حاجة؟</summary>
+      <p>لأ. العلامة بس. وفيه كمان <a href="web/">برنامج صغير للكمبيوتر</a> اختياري، بيفتح اللوحة من لينك مباشر من غير ما تفتح صفحة الراوتر الأول.</p>
+    </details>
+  </div>
+
+  <footer>
+    <div class="links">
+      <a href="#start">ابدأ</a>
+      <a href="web/">البرنامج الصغير</a>
+      <a id="ghFoot" href="#" target="_blank" rel="noopener">الكود على GitHub</a>
+      <a id="issuesFoot" href="#" target="_blank" rel="noopener">اقتراح أو مشكلة</a>
+    </div>
+    <p class="disc">مشروع مجاني مستقل، مش تابع لأي شركة اتصالات (وي، فودافون، أورنج، اتصالات) ولا لأي شركة راوترات (ZTE، Huawei، TP-Link). الأسماء دي ملك أصحابها. استخدمه على الراوتر بتاعك وعلى مسؤوليتك.</p>
   </footer>
 </div>
 
 <script>
-  var BM = "javascript:(function(){var s=document.createElement('script');s.src='https://eyad-111.github.io/router-panel/web/inject.js?'+Date.now();(document.body||document.documentElement).appendChild(s)})()";
+  /* Where this site lives. On GitHub Pages it's this page's own folder, so a renamed account keeps working. */
+  var SITE = /\.github\.io$/.test(location.hostname) ? location.origin + location.pathname.replace(/[^\/]*$/, "") : "https://su2sxw2.github.io/router-panel/";
+  var HOST = SITE.replace(/^https?:\/\//, "").split("/")[0];
+  var OWNER = HOST.split(".")[0];
+  var REPO = "https://github.com/" + OWNER + "/" + (SITE.split("/")[3] || "router-panel");
+  ["ghLink", "ghFoot"].forEach(function (id) { document.getElementById(id).href = REPO; });
+  ["issuesLink", "issuesFoot"].forEach(function (id) { document.getElementById(id).href = REPO + "/issues"; });
+
+  var BM = "javascript:(function(){var s=document.createElement('script');s.src='" + SITE + "web/inject.js?'+Date.now();(document.body||document.documentElement).appendChild(s)})()";
   var a = document.getElementById("bm");
   a.href = BM;
   a.addEventListener("click", function (e) { e.preventDefault(); alert("اسحب الزرار ده لشريط العلامات فوق، متدوسش عليه. وبعدين افتح صفحة الراوتر ودوس على العلامة من هناك."); });
@@ -157,16 +348,17 @@
   }
 
   /* ---- drawings: a phone, a menu, a form; the red ring marks where to tap ---- */
+  var SHORT = "https://" + HOST.slice(0, 8) + "…";
   var LINES = '<i class="ln"></i><i class="ln" style="width:70%"></i><i class="ln"></i><i class="ln" style="width:50%"></i>';
   function cls(on) { return on ? " tap" : ""; }
   function tile(on) { return '<span class="tile' + cls(on) + '"><b>📶</b>لوحة الراوتر</span>'; }
   function iphone(scr, hl, addr) {
     return '<div class="phone"><div class="scr">' + (scr || LINES) + '</div><div class="bar"><span class="ic">‹</span>' +
-      '<span class="pill' + cls(hl === "addr") + '">' + (addr || "eyad-111.github.io") + '</span>' +
+      '<span class="pill' + cls(hl === "addr") + '">' + (addr || HOST) + '</span>' +
       '<span class="ic' + cls(hl === "dots") + '">•••</span></div></div>';
   }
   function android(scr, hl, addr) {
-    return '<div class="phone"><div class="bar"><span class="pill' + cls(hl === "addr") + '">' + (addr || "eyad-111.github.io") + '</span>' +
+    return '<div class="phone"><div class="bar"><span class="pill' + cls(hl === "addr") + '">' + (addr || HOST) + '</span>' +
       '<span class="ic' + cls(hl === "dots") + '">⋮</span></div><div class="scr">' + (scr || LINES) + '</div></div>';
   }
   function menu(rows, hi, extra) {
@@ -176,7 +368,7 @@
   var FAV = '<div class="fav">Favorites</div>';
   var ROUTER_BTN = '<a class="bigbtn" href="https://192.168.1.1" target="_blank" rel="noopener">🌐 افتح صفحة الراوتر</a>';
   var COPY = { title: "انسخ كود اللوحة", copy: true,
-    say: '<p>دوس على الزرار الأزرق. هيتنسخ كود صغير، هنحطه في العلامة بعد شوية.</p>' };
+    say: '<p>دوس على زرار <b>انسخ الكود</b>. هيتنسخ كود صغير، هنحطه في العلامة بعد شوية.</p>' };
 
   var GUIDES = {
     ios: [
@@ -189,12 +381,12 @@
           '<p class="alt">مش لاقي Add to Favorites؟ اختار <b>Add Bookmark to…</b>، وفي <b>Location</b> اختار <b>Favorites</b>، ودوس <b>Save</b>.</p>' },
       { title: "افتح المفضلة",
         vis: iphone(FAV + tile(false), "addr"),
-        say: '<ol><li>دوس على <b>خانة العنوان</b> تحت (اللي مكتوب فيها eyad-111.github.io).</li>' +
+        say: '<ol><li>دوس على <b>خانة العنوان</b> تحت (اللي مكتوب فيها <span class="ltr">' + HOST + '</span>).</li>' +
           '<li>هيظهر فوق كلمة <b>Favorites</b>، وتحتها مربع اسمه <b>لوحة الراوتر</b>. خليك هنا ودوس التالي.</li></ol>' },
       { title: "حط الكود جوه العلامة",
         vis: iphone(FAV + tile(true) + '<div style="margin-top:8px"><span class="hint-tag">دوسة طويلة</span></div>', "", " ") + AR +
           menu(["Open in New Tab", "Copy", "Edit <span>✏️</span>", "Delete"], 2) + AR +
-          menu(["<span><small>Title</small>لوحة الراوتر</span>", "<span><small>Address</small>https://eyad-111…</span> <span>ⓧ</span>"], 1),
+          menu(["<span><small>Title</small>لوحة الراوتر</span>", "<span><small>Address</small>" + SHORT + "</span> <span>ⓧ</span>"], 1),
         say: '<ol><li>دوس <b>دوسة طويلة</b> على مربع <b>لوحة الراوتر</b>، واختار <b>Edit</b>.</li>' +
           '<li>الاسم سيبه زي ما هو.</li>' +
           '<li>العنوان اللي تحت الاسم امسحه كله بزرار <b>ⓧ</b>.</li>' +
@@ -203,7 +395,7 @@
       { title: "خلصت! جرّبها",
         vis: iphone(FAV + tile(true), "addr", "192.168.1.1"),
         router: true,
-        say: '<ol><li>دوس الزرار الأزرق عشان تفتح صفحة الراوتر.<span class="alt">لو قالك <b>This Connection Is Not Private</b>: دوس <b>Show Details</b>، وبعدين <b>visit this website</b>، وبعدين <b>Visit Website</b>.</span></li>' +
+        say: '<ol><li>دوس زرار <b>افتح صفحة الراوتر</b>.<span class="alt">لو قالك <b>This Connection Is Not Private</b>: دوس <b>Show Details</b>، وبعدين <b>visit this website</b>، وبعدين <b>Visit Website</b>.</span></li>' +
           '<li>دوس على <b>خانة العنوان</b> تحت، وبعدين على مربع <b>لوحة الراوتر</b>.</li>' +
           '<li>اللوحة هتفتح. ادخل بيوزر وباسورد الراوتر.</li></ol>' +
           '<p><b>المرات الجاية:</b> افتح صفحة الراوتر ودوس على المربع بس.</p>' }
@@ -216,7 +408,7 @@
           '<li>دوس على النجمة <b>☆</b> في أول القايمة. هتبقى زرقا.</li></ol>' },
       { title: "حط الكود جوه العلامة",
         vis: android(LINES + '<div class="sug" style="direction:ltr;display:flex;justify-content:space-between">Bookmarked <b class="tap" style="color:#1a73e8;padding:0 4px">Edit</b></div>') + AR +
-          menu(["<span><small>Name</small>لوحة الراوتر</span>", "<span><small>URL</small>https://eyad-111…</span>", "<span><small>Folder</small>Mobile bookmarks</span>"], 1),
+          menu(["<span><small>Name</small>لوحة الراوتر</span>", "<span><small>URL</small>" + SHORT + "</span>", "<span><small>Folder</small>Mobile bookmarks</span>"], 1),
         say: '<ol><li>هيظهر تحت شريط مكتوب فيه <b>Bookmarked</b>. دوس <b>Edit</b> اللي جنبه.' +
           '<span class="alt">لو اختفى: <b>⋮</b> ← <b>Bookmarks</b> ← النقط <b>⋮</b> اللي جنب لوحة الراوتر ← <b>Edit</b>.</span></li>' +
           '<li>الاسم سيبه زي ما هو.</li>' +
@@ -225,7 +417,7 @@
       { title: "خلصت! جرّبها",
         vis: android('<div class="sug tap">⭐ لوحة الراوتر</div>', "addr", "لوحة"),
         router: true,
-        say: '<ol><li>دوس الزرار الأزرق عشان تفتح صفحة الراوتر.<span class="alt">لو قالك إن الاتصال مش آمن: <b>Advanced</b> وبعدين <b>Proceed</b>.</span></li>' +
+        say: '<ol><li>دوس زرار <b>افتح صفحة الراوتر</b>.<span class="alt">لو قالك إن الاتصال مش آمن: <b>Advanced</b> وبعدين <b>Proceed</b>.</span></li>' +
           '<li>دوس على <b>خانة العنوان</b> فوق، امسح اللي فيها واكتب <b>لوحة</b>.</li>' +
           '<li>دوس على <b>⭐ لوحة الراوتر</b> في الاقتراحات.<span class="alt">لازم من خانة العنوان كده. من قايمة العلامات مش هتشتغل.</span></li>' +
           '<li>اللوحة هتفتح. ادخل بيوزر وباسورد الراوتر.</li></ol>' +
@@ -246,8 +438,9 @@
       '<div class="say">' + s.say + '</div>' +
       '<div class="nav">' + (n > 0 ? '<button id="prevBtn" type="button">→ رجوع</button>' : "") +
       (n < g.length - 1 ? '<button class="next" id="nextBtn" type="button">التالي ←</button>' : '<button id="againBtn" type="button">↺ من الأول</button>') + '</div>';
+    box.classList.remove("anim"); void box.offsetWidth; box.classList.add("anim");
     function on(id, fn) { var el = document.getElementById(id); if (el) el.onclick = function () { fn(el); }; }
-    function go(k) { step(which, k); box.scrollIntoView({ block: "start" }); }
+    function go(k) { step(which, k); box.scrollIntoView({ block: "start", behavior: "smooth" }); }
     on("copyBtn", copyCode);
     on("prevBtn", function () { go(n - 1); });
     on("nextBtn", function () { go(n + 1); });
