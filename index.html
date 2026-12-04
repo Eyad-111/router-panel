@@ -425,27 +425,37 @@
     ]
   };
 
+  /* Both guides (iPhone and Android) live on the page at once, so their buttons are found inside their own
+   * box (data-go), never by id: an id would match the other guide's hidden button. */
   function step(which, n) {
-    var g = GUIDES[which], s = g[n], box = document.getElementById(which);
+    var g = GUIDES[which], box = document.getElementById(which);
+    n = Math.max(0, Math.min(n | 0, g.length - 1));
+    var s = g[n];
+    box.setAttribute("data-step", n);
     try { localStorage.setItem("rpGuide_" + which, n); } catch (e) {}
     var dots = g.map(function (_, i) { return '<span class="' + (i <= n ? "on" : "") + '"></span>'; }).join("");
     box.innerHTML =
       '<div class="wiz-top"><span class="muted">الخطوة ' + (n + 1) + ' من ' + g.length + (which === "ios" ? " · في Safari" : " · في كروم") + '</span><span class="dots">' + dots + '</span></div>' +
       '<h2>' + s.title + '</h2>' +
-      (s.copy ? '<div class="vis"><button class="bigbtn" id="copyBtn" type="button">📋 انسخ الكود</button></div>' : "") +
+      (s.copy ? '<div class="vis"><button class="bigbtn" data-go="copy" type="button">📋 انسخ الكود</button></div>' : "") +
       (s.vis ? '<div class="vis">' + s.vis + '</div>' : "") +
       (s.router ? ROUTER_BTN : "") +
       '<div class="say">' + s.say + '</div>' +
-      '<div class="nav">' + (n > 0 ? '<button id="prevBtn" type="button">→ رجوع</button>' : "") +
-      (n < g.length - 1 ? '<button class="next" id="nextBtn" type="button">التالي ←</button>' : '<button id="againBtn" type="button">↺ من الأول</button>') + '</div>';
-    box.classList.remove("anim"); void box.offsetWidth; box.classList.add("anim");
-    function on(id, fn) { var el = document.getElementById(id); if (el) el.onclick = function () { fn(el); }; }
-    function go(k) { step(which, k); box.scrollIntoView({ block: "start", behavior: "smooth" }); }
-    on("copyBtn", copyCode);
-    on("prevBtn", function () { go(n - 1); });
-    on("nextBtn", function () { go(n + 1); });
-    on("againBtn", function () { go(0); });
+      '<div class="nav">' + (n > 0 ? '<button data-go="prev" type="button">→ رجوع</button>' : "") +
+      (n < g.length - 1 ? '<button class="next" data-go="next" type="button">التالي ←</button>' : '<button data-go="again" type="button">↺ من الأول</button>') + '</div>';
   }
+  ["ios", "and"].forEach(function (which) {
+    var box = document.getElementById(which);
+    box.addEventListener("click", function (e) {
+      var b = e.target;
+      while (b && b !== box && !(b.getAttribute && b.getAttribute("data-go"))) b = b.parentNode;
+      if (!b || b === box) return;
+      var act = b.getAttribute("data-go"), n = +box.getAttribute("data-step") || 0;
+      if (act === "copy") { copyCode(b); return; }
+      step(which, act === "next" ? n + 1 : act === "prev" ? n - 1 : 0);
+      window.scrollTo(0, box.getBoundingClientRect().top + (window.pageYOffset || 0) - 12);
+    });
+  });
 
   function tab(which) {
     ["pc", "ios", "and"].forEach(function (k) {
