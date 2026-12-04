@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#4f46e5">
+<title>لوحة الراوتر</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234f46e5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.55a11 11 0 0 1 14.08 0'/%3E%3Cpath d='M1.42 9a16 16 0 0 1 21.16 0'/%3E%3Cpath d='M8.53 16.11a6 6 0 0 1 6.95 0'/%3E%3Ccircle cx='12' cy='20' r='1'/%3E%3C/svg%3E">
+</head>
+<body>
+
+<!-- ===== Login ===== -->
+<section id="login" class="login hidden">
+  <form id="loginForm" class="login-card" autocomplete="on">
+    <div class="login-logo">
+      <svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>
+    </div>
+    <h1>لوحة الراوتر</h1>
+    <p class="muted">ادخل بنفس يوزر وباسورد صفحة الراوتر</p>
+    <label>اسم المستخدم
+      <input id="lUser" name="username" autocomplete="username" value="admin" required>
+    </label>
+    <label>كلمة السر
+      <div class="pw">
+        <input id="lPass" name="password" type="password" autocomplete="current-password" required>
+        <button type="button" class="eye" data-eye="lPass" aria-label="إظهار">👁</button>
+      </div>
+    </label>
+    <div id="loginErr" class="err hidden"></div>
+    <button class="btn primary big" id="loginBtn" type="submit">دخول</button>
+    <p class="hint">لو الدخول اترفض وانت متأكد من الباسورد، اقفل صفحة الراوتر الأصلية لو فاتحها في مكان تاني وجرب تاني.</p>
+  </form>
+</section>
+
+<!-- ===== App ===== -->
+<div id="app" class="app hidden">
+  <header class="top">
+    <button class="icon-btn menu-btn" id="menuBtn" aria-label="القائمة">☰</button>
+    <div class="brand">
+      <svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>
+      <span>لوحة الراوتر</span>
+    </div>
+    <div class="top-actions">
+      <span class="pill" id="routerPill">ZTE H188A</span>
+      <button class="icon-btn" id="refreshBtn" title="تحديث" aria-label="تحديث">⟳</button>
+      <button class="btn ghost small" id="logoutBtn">خروج</button>
+    </div>
+  </header>
+
+  <nav class="side" id="side">
+    <a data-view="home"><i>🏠</i>الرئيسية</a>
+    <a data-view="devices"><i>📱</i>الأجهزة والحظر</a>
+    <a data-view="wifi"><i>📶</i>الواي فاي</a>
+    <a data-view="schedule"><i>⏰</i>مواعيد النت</a>
+    <a data-view="lan"><i>🖧</i>الشبكة و DHCP</a>
+    <a data-view="ports"><i>🔀</i>فتح البورتات</a>
+    <a data-view="internet"><i>🌐</i>الإنترنت</a>
+    <a data-view="system"><i>⚙️</i>الصيانة والأمان</a>
+    <a data-view="all"><i>🧩</i>كل الإعدادات</a>
+  </nav>
+  <div class="scrim" id="scrim"></div>
+
+  <main id="main" class="main"></main>
+</div>
+
+<div id="toasts" class="toasts"></div>
+<div id="modal" class="modal hidden"><div class="modal-card" id="modalCard"></div></div>
+
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1033 @@
+/* لوحة الراوتر السهلة — واجهة الموقع
+ * كل الكلام مع الراوتر بيعدي على السيرفر المحلي (server.py) من خلال:
+ *   POST /api/read   {page, luas}                 -> بيانات الصفحة
+ *   POST /api/write  {page, lua, action, fields}  -> تنفيذ تغيير على الراوتر
+ */
+"use strict";
+
+/* ================= helpers ================= */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k === "class") el.className = v;
+      else if (k === "style") el.style.cssText = v;
+      else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+      else if (k === "html") el.innerHTML = v;
+      else if (v === true) el.setAttribute(k, "");
+      else el.setAttribute(k, v);
+    }
+  }
+  for (const k of kids.flat(Infinity)) {
+    if (k === null || k === undefined || k === false) continue;
+    el.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  }
+  return el;
+}
+
+const normMac = (m) => String(m || "").trim().toLowerCase().replace(/-/g, ":");
+const isMac = (m) => /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(normMac(m));
+const isIp = (s) => /^(\d{1,3}\.){3}\d{1,3}$/.test(String(s).trim()) && String(s).split(".").every((x) => +x <= 255);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function toast(msg, kind = "") {
+  const t = h("div", { class: "toast " + kind }, msg);
+  $("#toasts").append(t);
+  setTimeout(() => t.remove(), kind === "bad" ? 6500 : 3500);
+}
+
+function spinner() { return h("div", { class: "spinner" }); }
+
+function modal(build) {
+  return new Promise((resolve) => {
+    const card = $("#modalCard");
+    card.replaceChildren();
+    const close = (v) => { $("#modal").classList.add("hidden"); resolve(v); };
+    build(card, close);
+    $("#modal").classList.remove("hidden");
+    const first = card.querySelector("input,select,button.primary,button.danger");
+    if (first) setTimeout(() => first.focus(), 30);
+  });
+}
+
+function confirmBox({ title, text, ok = "تأكيد", danger = false, typeToConfirm = null }) {
+  return modal((card, close) => {
+    let input = null;
+    const okBtn = h("button", { class: "btn " + (danger ? "danger" : "primary"), onclick: () => close(true) }, ok);
+    if (typeToConfirm) {
+      okBtn.disabled = true;
+      input = h("input", { placeholder: typeToConfirm, oninput: () => { okBtn.disabled = input.value.trim() !== typeToConfirm; } });
+    }
+    card.append(
+      h("h3", null, title),
+      text ? h("p", { class: "muted", style: "margin:0 0 12px" }, text) : null,
+      typeToConfirm ? h("label", null, `اكتب "${typeToConfirm}" للتأكيد`, input) : null,
+      h("div", { class: "form-actions" }, okBtn, h("button", { class: "btn ghost", onclick: () => close(false) }, "إلغاء"))
+    );
+  });
+}
+
+function formBox({ title, text, fields, ok = "حفظ" }) {
+  // fields: [{name,label,value,placeholder,ltr}]
+  return modal((card, close) => {
+    const inputs = {};
+    const form = h("form", { onsubmit: (e) => { e.preventDefault(); const out = {}; for (const f of fields) out[f.name] = inputs[f.name].value.trim(); close(out); } });
+    form.append(h("h3", null, title));
+    if (text) form.append(h("p", { class: "muted", style: "margin:0 0 12px" }, text));
+    const grid = h("div", { class: "grid", style: "gap:12px" });
+    for (const f of fields) {
+      inputs[f.name] = h("input", { value: f.value ?? "", placeholder: f.placeholder || "", class: f.ltr ? "ltr-in" : "" });
+      grid.append(h("label", null, f.label, inputs[f.name]));
+    }
+    form.append(grid, h("div", { class: "form-actions" },
+      h("button", { class: "btn primary", type: "submit" }, ok),
+      h("button", { class: "btn ghost", type: "button", onclick: () => close(null) }, "إلغاء")));
+    card.append(form);
+  });
+}
+
+function switchEl(checked, onchange, label) {
+  const inp = h("input", { type: "checkbox" });
+  inp.checked = !!checked;
+  if (onchange) inp.addEventListener("change", () => onchange(inp.checked, inp));
+  return h("label", { class: "switch" }, inp, h("span", { class: "track" }), label ? h("span", null, label) : null);
+}
+
+function pwInput(value, attrs = {}) {
+  const inp = h("input", Object.assign({ type: "password", value: value ?? "", autocomplete: "off", class: "ltr-in" }, attrs));
+  const eye = h("button", { type: "button", class: "eye", onclick: () => { inp.type = inp.type === "password" ? "text" : "password"; } }, "👁");
+  const wrap = h("div", { class: "pw" }, inp, eye);
+  wrap.input = inp;
+  return wrap;
+}
+
+async function busy(btn, fn) {
+  const old = btn ? btn.textContent : "";
+  if (btn) { btn.disabled = true; btn.textContent = "جاري التنفيذ…"; }
+  try { return await fn(); }
+  catch (e) { if (e.message !== "login") toast(e.message || String(e), "bad"); }
+  finally { if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = old; } }
+}
+
+/* ================= API ================= */
+async function call(path, body) {
+  let r;
+  try {
+    r = await fetch("/api/" + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  } catch (e) {
+    throw new Error("السيرفر المحلي مش شغال. شغّل start.bat تاني.");
+  }
+  const j = await r.json().catch(() => ({ error: "رد غير مفهوم من السيرفر" }));
+  if (r.status === 401) { showLogin(j.message || ""); throw new Error("login"); }
+  if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+  return j;
+}
+const read = async (page, luas) => (await call("read", { page, luas })).luas;
+
+const ERRORS = {
+  ParamError: "قيمة غلط في أحد الحقول",
+  ParaError: "قيمة غلط في أحد الحقول",
+  ExistError: "العنصر ده موجود قبل كده",
+  NumberError: "وصلت للحد الأقصى من العناصر",
+  BAD_RESPONSE: "الراوتر رد بحاجة مش مفهومة",
+};
+async function write(page, lua, action, fields, okMsg) {
+  const r = await call("write", { page, lua, action, fields });
+  if (!r.ok) {
+    let msg = ERRORS[r.error] || r.error || "الراوتر رفض التغيير";
+    if (r.errParam) msg += ` (${r.errParam})`;
+    throw new Error(msg);
+  }
+  if (okMsg) toast(okMsg, "ok");
+  return r;
+}
+function objs(res, lua, obj) {
+  const o = res && res[lua] && res[lua].objs;
+  if (!o) return [];
+  if (obj) return o[obj] || [];
+  const k = Object.keys(o)[0];
+  return k ? o[k] : [];
+}
+async function deleteInst(page, lua, inst, okMsg) {
+  const fields = [["_InstID", inst._InstID]];
+  for (const [k, v] of Object.entries(inst)) if (k !== "_InstID") fields.push([k, v]);
+  return write(page, lua, "Delete", fields, okMsg);
+}
+
+/* ================= local names ================= */
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+const aliases = () => store.get("rp_alias", {});
+function setAlias(mac, name) { const a = aliases(); if (name) a[mac] = name; else delete a[mac]; store.set("rp_alias", a); }
+
+function routerName(s, mac) {
+  let n = String(s || "").replace(/[^A-Za-z0-9_\-]/g, "").slice(0, 28);
+  if (!n) n = "dev_" + normMac(mac).replace(/:/g, "").slice(-6);
+  return n;
+}
+
+/* ================= labels ================= */
+const LABELS = {
+  Enable: "مفعّل", ServerEnable: "تشغيل DHCP", IPAddr: "عنوان IP", IPAddress: "عنوان IP",
+  SubnetMask: "Subnet Mask", SubMask: "Subnet Mask للتوزيع", MinAddress: "أول IP يتوزع", MaxAddress: "آخر IP يتوزع",
+  LeaseTime: "مدة الإيجار (ثانية)", DNSServer1: "DNS أساسي", DNSServer2: "DNS احتياطي", DnsServerSource: "مصدر الـ DNS",
+  InternalClient: "IP الجهاز", ESSID: "اسم الشبكة", MaxUserNum: "أقصى عدد أجهزة", Timeout: "خروج تلقائي بعد (دقيقة)",
+  Username: "اسم المستخدم", Name: "الاسم", Alias: "الاسم", Protocol: "البروتوكول",
+  ExternalPort: "البورت الخارجي", ExternalPortEndRange: "لحد بورت خارجي", InternalPort: "البورت الداخلي", InternalPortEndRange: "لحد بورت داخلي",
+  MACAddress: "MAC", MACAddr: "MAC", HostName: "اسم الجهاز", Interface: "الواجهة",
+  FirewallLevel: "مستوى الجدار الناري", Level: "المستوى", FilterMode: "نوع الفلترة",
+  StartHour: "من ساعة", StartMin: "دقيقة", EndHour: "لحد ساعة", EndMin: "دقيقة", Week: "الأيام",
+  Channel: "القناة", BandWidth: "عرض القناة", TxPower: "قوة الإشارة", Band: "التردد",
+  Status: "الحالة", Server: "السيرفر", Port: "البورت", Password: "كلمة السر",
+  ACLPolicy: "وضع الفلترة", ESSIDHideEnable: "إخفاء الشبكة", RadioStatus: "تشغيل الراديو",
+  NtpServer1: "سيرفر الوقت 1", NtpServer2: "سيرفر الوقت 2", NtpServer3: "سيرفر الوقت 3",
+  ZoneIndex: "المنطقة الزمنية", CurrentLocalTime: "الوقت الحالي", DMZ: "DMZ",
+};
+const label = (k) => LABELS[k] || k;
+const isSecretKey = (k) => /pass|psk|secret|pwd|keyphrase|wepkey/i.test(k);
+const isBoolKey = (k, v) => (v === "0" || v === "1") && /enable|status$|^is|hide|switch|^use|on$/i.test(k);
+
+/* ================= shell ================= */
+const VIEWS = {};
+let currentView = null;
+let autoTimer = null;
+
+function showLogin(msg) {
+  $("#app").classList.add("hidden");
+  $("#login").classList.remove("hidden");
+  const e = $("#loginErr");
+  if (msg) { e.textContent = msg; e.classList.remove("hidden"); } else e.classList.add("hidden");
+  clearInterval(autoTimer);
+  setTimeout(() => $("#lPass").focus(), 50);
+}
+
+function showApp() {
+  $("#login").classList.add("hidden");
+  $("#app").classList.remove("hidden");
+  route();
+}
+
+function route() {
+  const hash = location.hash.replace(/^#/, "") || "home";
+  const [name, arg] = hash.split("/");
+  const view = VIEWS[name] ? name : "home";
+  $$(".side a").forEach((a) => a.classList.toggle("active", a.dataset.view === (view === "page" ? "all" : view)));
+  $("#side").classList.remove("open"); $("#scrim").classList.remove("open");
+  clearInterval(autoTimer);
+  currentView = { name: view, arg };
+  const main = $("#main");
+  main.replaceChildren(spinner());
+  window.scrollTo(0, 0);
+  Promise.resolve(VIEWS[view](main, arg)).catch((e) => {
+    if (e.message === "login") return;
+    main.replaceChildren(h("div", { class: "card" }, h("h3", null, "حصلت مشكلة"), h("p", { class: "muted" }, e.message),
+      h("button", { class: "btn primary", onclick: route }, "حاول تاني")));
+  });
+}
+
+function pageHead(title, sub, ...actions) {
+  return h("div", { class: "page-title" },
+    h("div", null, h("h2", null, title), sub ? h("p", null, sub) : null),
+    actions.length ? h("div", { class: "row" }, ...actions) : null);
+}
+
+/* ================= network model ================= */
+const WIFI_NAMES = { SSID1: "واي فاي 2.4", SSID2: "واي فاي 2.4 (إضافية)", SSID5: "واي فاي 5G", SSID6: "واي فاي 5G (إضافية)" };
+function connName(alias) {
+  if (!alias) return "";
+  if (WIFI_NAMES[alias]) return WIFI_NAMES[alias];
+  const m = /^LAN(\d)/i.exec(alias);
+  return m ? "كابل " + m[1] : alias;
+}
+function devIcon(d) {
+  const n = (d.host || "").toLowerCase();
+  if (/iphone|android|galaxy|redmi|realme|oppo|vivo|xiaomi|huawei|honor|nokia|phone|samsung|poco|infinix|tecno/.test(n)) return "📱";
+  if (/ipad|tab/.test(n)) return "📲";
+  if (/tv|bravia|roku|chromecast|firestick|shield/.test(n)) return "📺";
+  if (/desktop|laptop|pc|macbook|imac|win|thinkpad|lenovo|dell|hp-|asus/.test(n)) return "💻";
+  if (/ps4|ps5|playstation|xbox|nintendo/.test(n)) return "🎮";
+  if (/printer|epson|canon|brother/.test(n)) return "🖨️";
+  if (d.conn && /كابل/.test(d.conn)) return "🖥️";
+  return "📡";
+}
+const isAlwaysBlock = (r) => r.FilterMode === "NotAllowed" && String(r.Week) === "127" &&
+  +r.StartHour === 0 && +r.StartMin === 0 && +r.EndHour === 23 && +r.EndMin === 59;
+
+async function loadNet() {
+  const a = await read("Localnet_LocalnetStatusAd", ["Localnet_WLAN_AccessDev", "home_lanDevice", "wlanStatus"]);
+  const b = await read("Localnet_LanMgrIpv4", ["Localnet_LanMgrIpv4_DHCPHostInfo", "Localnet_LanMgrIpv4_DHCPStaticRule"]);
+  const c = await read("Internet_Parent_Ctrl", ["ParentCtrl"]);
+  const d = await read("Localnet_WlanAdvanced", ["Localnet_WlanAdvanced_MACFilterACLPolicy", "Localnet_WlanAdvanced_MACFilterRule"]);
+
+  const map = new Map();
+  const get = (mac) => {
+    mac = normMac(mac);
+    if (!isMac(mac)) return null;
+    if (!map.has(mac)) map.set(mac, { mac, ip: "", host: "", conn: "", online: false, statics: [], parent: [], acl: [] });
+    return map.get(mac);
+  };
+  for (const r of [...objs(a, "Localnet_WLAN_AccessDev"), ...objs(a, "home_lanDevice")]) {
+    const dv = get(r.MACAddress); if (!dv) continue;
+    dv.online = true; dv.ip = r.IPAddress || dv.ip; dv.host = r.HostName || dv.host; dv.conn = connName(r.AliasName);
+    dv.wifi = /^SSID/.test(r.AliasName || "");
+  }
+  for (const r of objs(b, "Localnet_LanMgrIpv4_DHCPHostInfo")) {
+    const dv = get(r.MACAddr); if (!dv) continue;
+    if (!dv.ip) dv.ip = r.IPAddr || ""; if (!dv.host) dv.host = r.HostName || "";
+    if (!dv.conn && r.PhyPortName) dv.conn = connName(r.PhyPortName);
+  }
+  const statics = objs(b, "Localnet_LanMgrIpv4_DHCPStaticRule");
+  for (const r of statics) { const dv = get(r.MACAddr || r.MACAddress); if (dv) { dv.statics.push(r); if (!dv.host) dv.host = r.Name || ""; } }
+  const parent = objs(c, "ParentCtrl");
+  for (const r of parent) { const dv = get(r.ChildId); if (dv) { dv.parent.push(r); if (!dv.host) dv.host = r.Name || ""; } }
+  const aclRules = objs(d, "Localnet_WlanAdvanced_MACFilterRule");
+  for (const r of aclRules) { const dv = get(r.MACAddress); if (dv) { dv.acl.push(r); if (!dv.host) dv.host = r.Name || ""; } }
+
+  const al = aliases();
+  const list = [...map.values()].map((dv) => {
+    dv.blocked = dv.parent.some((r) => isAlwaysBlock(r) && r.Enable !== "0");
+    dv.scheduled = dv.parent.some((r) => !isAlwaysBlock(r));
+    dv.kicked = dv.acl.length > 0;
+    dv.name = al[dv.mac] || dv.host || "جهاز بدون اسم";
+    return dv;
+  });
+  list.sort((x, y) => (y.online - x.online) || (y.blocked - x.blocked) || x.name.localeCompare(y.name));
+  return {
+    list,
+    ssids: objs(a, "wlanStatus", "OBJ_WLANAP_ID"),
+    parent, statics, aclRules,
+    aclPolicy: objs(d, "Localnet_WlanAdvanced_MACFilterACLPolicy"),
+  };
+}
+
+/* ================= device actions ================= */
+async function blockInternet(dv) {
+  await write("Internet_Parent_Ctrl", "ParentCtrl", "Apply", [
+    ["Enable", "1"], ["_InstID", "-1"], ["ChildId", dv.mac], ["Week", "127"], ["Name", routerName(dv.name, dv.mac)],
+    ["StartHour", "0"], ["StartMin", "0"], ["EndHour", "23"], ["EndMin", "59"], ["FilterMode", "NotAllowed"],
+  ], `اتقطع النت عن ${dv.name}`);
+}
+async function unblockInternet(dv) {
+  for (const r of dv.parent.filter(isAlwaysBlock)) await deleteInst("Internet_Parent_Ctrl", "ParentCtrl", r);
+  toast(`رجع النت لـ ${dv.name}`, "ok");
+}
+async function kickWifi(dv, net) {
+  const usable = net.aclPolicy.filter((p) => p.ACLPolicy === "Disabled" || p.ACLPolicy === "Ban");
+  if (!usable.length) throw new Error("كل الشبكات شغالة بـ White List. غيّرها من كل الإعدادات > WLAN Advanced.");
+  for (const p of usable) {
+    if (dv.acl.some((r) => r.Interface === p._InstID)) continue;
+    await write("Localnet_WlanAdvanced", "Localnet_WlanAdvanced_MACFilterRule", "Apply", [
+      ["_InstID", "-1"], ["MACAddress", dv.mac], ["Name", routerName(dv.name, dv.mac)], ["Interface", p._InstID],
+    ]);
+  }
+  if (usable.some((p) => p.ACLPolicy === "Disabled")) {
+    const f = [["_InstNum", String(net.aclPolicy.length)]];
+    net.aclPolicy.forEach((p, i) => {
+      f.push(["_InstID_" + i, p._InstID], ["ACLPolicy_" + i, p.ACLPolicy === "Disabled" ? "Ban" : p.ACLPolicy]);
+    });
+    f.push(["_InstID", ""]);
+    await write("Localnet_WlanAdvanced", "Localnet_WlanAdvanced_MACFilterACLPolicy", "Apply", f);
+  }
+  toast(`${dv.name} اتطرد من الواي فاي ومش هيعرف يدخل تاني`, "ok");
+}
+async function unkickWifi(dv) {
+  for (const r of dv.acl) await deleteInst("Localnet_WlanAdvanced", "Localnet_WlanAdvanced_MACFilterRule", r);
+  toast(`${dv.name} يقدر يدخل الواي فاي تاني`, "ok");
+}
+async function pinIp(dv) {
+  const v = await formBox({
+    title: "تثبيت IP للجهاز", text: `الجهاز ${dv.name} هياخد نفس الـ IP ده دايمًا.`,
+    fields: [{ name: "ip", label: "الـ IP", value: dv.ip, ltr: true }],
+  });
+  if (!v) return false;
+  if (!isIp(v.ip)) throw new Error("الـ IP مكتوب غلط");
+  await write("Localnet_LanMgrIpv4", "Localnet_LanMgrIpv4_DHCPStaticRule", "Apply", [
+    ["_InstID", "-1"], ["MACAddr", dv.mac], ["IPAddr", v.ip], ["Name", routerName(dv.name, dv.mac)],
+  ], "اتثبت الـ IP");
+  return true;
+}
+
+/* ================= views ================= */
+VIEWS.home = async (main) => {
+  const [net, dsl] = await Promise.all([loadNet(), read("Internet_AdminInternetStatus_DSL", ["internet_dsl_interface", WAN_LUA]).catch((e) => { if (e.message === "login") throw e; return null; })]);
+  const line = objs(dsl, "internet_dsl_interface")[0] || {};
+  const wan = activeWan(dsl);
+  const up = /up|showtime/i.test(line.Status || "");
+  const online = net.list.filter((d) => d.online);
+  const mbps = (k) => (k ? (Number(k) / 1000).toFixed(1) : "—");
+  const ssidOn = net.ssids.filter((s) => s.Enable === "1");
+
+  main.replaceChildren(
+    pageHead("أهلاً 👋", "ملخص الراوتر في لمحة"),
+    h("div", { class: "grid cols-4" },
+      h("div", { class: "card stat" }, h("span", { class: "label" }, "الإنترنت"),
+        h("span", { class: "value row" }, h("span", { class: "dot " + (up ? "ok" : "bad") }), up ? "متصل" : "مش متصل"),
+        h("span", { class: "sub" }, `تحميل ${mbps(line.Downstream_current_rate)} / رفع ${mbps(line.Upstream_current_rate)} ميجا`),
+        wan && wan.IPAddress ? h("span", { class: "sub" }, "IP خارجي: ", h("span", { class: "mono" }, wan.IPAddress)) : null),
+      h("div", { class: "card stat" }, h("span", { class: "label" }, "أجهزة متصلة دلوقتي"),
+        h("span", { class: "value" }, online.length),
+        h("span", { class: "sub" }, `${online.filter((d) => d.wifi).length} واي فاي · ${online.filter((d) => !d.wifi).length} كابل`)),
+      h("div", { class: "card stat" }, h("span", { class: "label" }, "أجهزة محظورة"),
+        h("span", { class: "value" }, net.list.filter((d) => d.blocked || d.kicked).length),
+        h("span", { class: "sub" }, `${net.list.filter((d) => d.scheduled).length} عليهم مواعيد`)),
+      h("div", { class: "card stat" }, h("span", { class: "label" }, "شبكات الواي فاي"),
+        h("span", { class: "value", style: "font-size:18px" }, [...new Set(ssidOn.map((s) => s.ESSID))].join(" · ") || "مقفولة"),
+        h("span", { class: "sub" }, `${ssidOn.length} شغالة`))
+    ),
+    h("div", { class: "grid cols-2", style: "margin-top:16px" },
+      h("div", { class: "card" },
+        h("h3", null, "المتصلين دلوقتي", h("a", { class: "btn small sp", href: "#devices" }, "كل الأجهزة")),
+        online.length ? h("div", { class: "devices" }, online.slice(0, 6).map((d) => miniDevice(d))) : h("div", { class: "empty" }, "مفيش أجهزة متصلة")),
+      h("div", { class: "card" },
+        h("h3", null, "اختصارات"),
+        h("div", { class: "grid", style: "gap:10px" },
+          h("a", { class: "btn", href: "#devices" }, "🚫 احظر جهاز"),
+          h("a", { class: "btn", href: "#wifi" }, "🔑 غيّر باسورد الواي فاي"),
+          h("a", { class: "btn", href: "#schedule" }, "⏰ مواعيد النت للأطفال"),
+          h("a", { class: "btn", href: "#ports" }, "🔀 افتح بورت"),
+          h("button", { class: "btn danger-ghost", onclick: (e) => doReboot(e.currentTarget) }, "🔄 إعادة تشغيل الراوتر")))
+    )
+  );
+};
+
+function miniDevice(d) {
+  return h("div", { class: "device" + (d.blocked ? " blocked" : "") },
+    h("div", { class: "ico" }, devIcon(d)),
+    h("div", null, h("div", { class: "name" }, d.name, d.blocked ? h("span", { class: "badge bad" }, "محظور") : null),
+      h("div", { class: "meta" }, h("span", { class: "mono" }, d.ip), h("span", null, d.conn))),
+    h("div", { class: "acts" }));
+}
+
+VIEWS.devices = async (main) => {
+  const listBox = h("div", { class: "devices" }, spinner());
+  const offBox = h("div", { class: "devices" });
+  const filter = h("input", { placeholder: "دوّر بالاسم أو الـ IP أو الـ MAC…", oninput: () => paint() });
+  const quick = h("input", { placeholder: "مثال: 192.168.1.5 أو MAC", class: "ltr-in" });
+  let net = null;
+
+  const quickBtn = h("button", { class: "btn danger", onclick: (e) => busy(e.currentTarget, async () => {
+    const q = quick.value.trim();
+    if (!q) throw new Error("اكتب IP أو MAC");
+    let dv = null;
+    if (isMac(q)) dv = net.list.find((d) => d.mac === normMac(q)) || { mac: normMac(q), name: "جهاز " + normMac(q).slice(-5), parent: [], acl: [] };
+    else if (isIp(q)) {
+      dv = net.list.find((d) => d.ip === q && d.online) || net.list.find((d) => d.ip === q);
+      if (!dv) {
+        const arp = await read("ManagDiag_arpTable", null).catch(() => ({}));
+        for (const lua of Object.values(arp)) for (const arr of Object.values(lua.objs || {})) for (const r of arr) {
+          const vals = Object.values(r);
+          if (vals.includes(q)) { const m = vals.find(isMac); if (m) dv = { mac: normMac(m), name: "جهاز " + q, parent: [], acl: [] }; }
+        }
+      }
+      if (!dv) throw new Error("مش لاقي جهاز بالـ IP ده على الشبكة دلوقتي");
+    } else throw new Error("ده مش IP ولا MAC صحيح");
+    if (dv.blocked) { toast("الجهاز ده محظور أصلاً"); return; }
+    if (!(await confirmBox({ title: "قطع النت؟", text: `هيتقطع النت عن ${dv.name} (${dv.mac}) لحد ما تفك الحظر.`, ok: "اقطع النت", danger: true }))) return;
+    await blockInternet(dv); quick.value = ""; await refresh();
+  }) }, "اقطع النت");
+
+  async function refresh() {
+    try { net = await loadNet(); paint(); }
+    catch (e) { if (e.message !== "login") toast(e.message, "bad"); }
+  }
+
+  function paint() {
+    if (!net) return;
+    const q = filter.value.trim().toLowerCase();
+    const match = (d) => !q || [d.name, d.ip, d.mac, d.host].some((x) => String(x || "").toLowerCase().includes(q));
+    const on = net.list.filter((d) => d.online && match(d));
+    const off = net.list.filter((d) => !d.online && (d.blocked || d.kicked || d.statics.length || d.scheduled) && match(d));
+    listBox.replaceChildren(...(on.length ? on.map(deviceRow) : [h("div", { class: "empty" }, "مفيش أجهزة متصلة")]));
+    offBox.replaceChildren(...(off.length ? off.map(deviceRow) : [h("div", { class: "empty" }, "مفيش")]));
+  }
+
+  function deviceRow(d) {
+    const badges = [];
+    if (d.blocked) badges.push(h("span", { class: "badge bad" }, "النت مقطوع"));
+    if (d.kicked) badges.push(h("span", { class: "badge bad" }, "مطرود من الواي فاي"));
+    if (d.scheduled) badges.push(h("span", { class: "badge warn" }, "عليه مواعيد"));
+    if (d.statics.length) badges.push(h("span", { class: "badge pri" }, "IP ثابت"));
+    const act = (txt, cls, fn) => h("button", { class: "btn small " + cls, onclick: (e) => busy(e.currentTarget, async () => { if ((await fn()) !== false) await refresh(); }) }, txt);
+    const acts = [];
+    if (d.blocked) acts.push(act("رجّع النت", "ok-ghost", () => unblockInternet(d)));
+    else acts.push(act("اقطع النت", "danger", async () => {
+      if (!(await confirmBox({ title: "قطع النت؟", text: `${d.name} هيفضل متصل بالشبكة بس من غير إنترنت، لحد ما تدوس "رجّع النت".`, ok: "اقطع النت", danger: true }))) return false;
+      return blockInternet(d);
+    }));
+    if (d.kicked) acts.push(act("اسمح بالواي فاي", "ok-ghost", () => unkickWifi(d)));
+    else if (d.wifi || !d.online) acts.push(act("اطرده من الواي فاي", "danger-ghost", async () => {
+      if (!(await confirmBox({ title: "طرد من الواي فاي؟", text: `${d.name} هيتفصل من الواي فاي ومش هيعرف يدخل تاني، حتى لو معاه الباسورد.`, ok: "اطرده", danger: true }))) return false;
+      return kickWifi(d, net);
+    }));
+    if (d.statics.length) acts.push(act("فك تثبيت الـ IP", "ghost", async () => { for (const r of d.statics) await deleteInst("Localnet_LanMgrIpv4", "Localnet_LanMgrIpv4_DHCPStaticRule", r); toast("اتشال التثبيت", "ok"); }));
+    else if (d.ip) acts.push(act("ثبّت الـ IP", "ghost", () => pinIp(d)));
+    return h("div", { class: "device" + (d.blocked || d.kicked ? " blocked" : "") },
+      h("div", { class: "ico" }, devIcon(d)),
+      h("div", null,
+        h("div", { class: "name" }, d.name,
+          h("button", { class: "rename", title: "سمّي الجهاز", onclick: async () => {
+            const v = await formBox({ title: "اسم الجهاز", text: "الاسم ده بيتحفظ في المتصفح ده بس عشان تعرف الأجهزة.", fields: [{ name: "n", label: "الاسم", value: aliases()[d.mac] || d.host }] });
+            if (v) { setAlias(d.mac, v.n); d.name = v.n || d.host || "جهاز بدون اسم"; paint(); }
+          } }, "✎"), badges),
+        h("div", { class: "meta" },
+          d.ip ? h("span", { class: "mono" }, d.ip) : null, h("span", { class: "mono" }, d.mac),
+          d.conn ? h("span", null, d.conn) : null, d.host && d.host !== d.name ? h("span", null, d.host) : null)),
+      h("div", { class: "acts" }, acts));
+  }
+
+  main.replaceChildren(
+    pageHead("الأجهزة والحظر", "شوف مين متصل، واقطع النت أو اطرد أي جهاز بضغطة",
+      h("button", { class: "btn", onclick: (e) => busy(e.currentTarget, refresh) }, "⟳ تحديث")),
+    h("div", { class: "card" },
+      h("h3", null, "🚫 حظر سريع بالـ IP أو الـ MAC"),
+      h("div", { class: "row" }, h("div", { style: "flex:1;min-width:220px" }, quick), quickBtn),
+      h("p", { class: "hint", style: "margin-top:8px" }, "الحظر بيتعمل على الـ MAC بتاع الجهاز، فحتى لو الـ IP بتاعه اتغير هيفضل محظور.")),
+    h("div", { class: "card" },
+      h("h3", null, "🟢 متصلين دلوقتي"),
+      h("div", { style: "margin-bottom:12px" }, filter), listBox),
+    h("div", { class: "card" }, h("h3", null, "⚪ أجهزة مش متصلة عليها قواعد"), offBox),
+    h("div", { class: "note info", style: "margin-top:16px" },
+      "\"اقطع النت\" بيخلي الجهاز متصل بالشبكة من غير إنترنت، وبيشتغل على الواي فاي والكابل. \"اطرده من الواي فاي\" بيفصله من الواي فاي خالص.")
+  );
+  await refresh();
+  autoTimer = setInterval(() => { if (!document.hidden && !$("#modal:not(.hidden)")) refresh(); }, 20000);
+};
+
+/* ---------------- WiFi ---------------- */
+VIEWS.wifi = async (main) => {
+  const P = "Localnet_WlanBasicAd";
+  const res = await read(P, ["Localnet_WlanBasicAd_OnOff", "Localnet_WlanBasicAd_WlanBasicAdConf", "Localnet_WlanBasicAd_WLANSSIDConf_EncryOption"]);
+  const radios = objs(res, "Localnet_WlanBasicAd_OnOff", "OBJ_WLANSETTING_ID");
+  const confs = objs(res, "Localnet_WlanBasicAd_WlanBasicAdConf", "OBJ_WLANSETTING_ID");
+  const chans = objs(res, "Localnet_WlanBasicAd_WlanBasicAdConf", "OBJ_CHANNEL_ID");
+  const aps = objs(res, "Localnet_WlanBasicAd_WLANSSIDConf_EncryOption", "OBJ_WLANAP_ID");
+  const psks = objs(res, "Localnet_WlanBasicAd_WLANSSIDConf_EncryOption", "OBJ_WLANPSK_ID");
+
+  async function setRadio(rd, on) {
+    const f = [["RadioStatus", ""]];
+    radios.forEach((r, i) => f.push(["_InstID_" + i, r._InstID], ["Band_" + i, r.Band], ["RadioStatus_" + i, r._InstID === rd._InstID ? (on ? "1" : "0") : r.RadioStatus]));
+    f.push(["_InstID", ""], ["Band", ""]);
+    await write(P, "Localnet_WlanBasicAd_OnOff", "Apply", f, on ? `اتشغل واي فاي ${rd.Band}` : `اتقفل واي فاي ${rd.Band}`);
+    rd.RadioStatus = on ? "1" : "0";
+  }
+
+  function secLabel(ap) {
+    if (ap.BeaconType === "None") return "مفتوحة بدون باسورد";
+    if (ap.BeaconType === "11i") return "WPA2";
+    if (/WPA.*11i|WPAand11i/i.test(ap.BeaconType)) return "WPA/WPA2";
+    if (ap.BeaconType === "WPA") return "WPA";
+    return ap.BeaconType;
+  }
+
+  function ssidCard(ap) {
+    const psk = psks.find((p) => p._InstID.startsWith(ap._InstID + ".")) || {};
+    const en = switchEl(ap.Enable === "1", null, "الشبكة شغالة");
+    const name = h("input", { value: ap.ESSID, maxlength: "32" });
+    const pw = pwInput(psk.KeyPassphrase || "", { maxlength: "63" });
+    const hide = switchEl(ap.ESSIDHideEnable === "1", null, "إخفاء اسم الشبكة");
+    const max = h("input", { type: "number", min: "1", max: "64", value: ap.MaxUserNum });
+    const open = ap.BeaconType === "None";
+    const save = h("button", { class: "btn primary", onclick: (e) => busy(e.currentTarget, async () => {
+      const ess = name.value.trim(), key = pw.input.value;
+      if (!ess) throw new Error("اكتب اسم الشبكة");
+      if (!open && (key.length < 8 || key.length > 63)) throw new Error("الباسورد لازم من 8 لـ 63 حرف");
+      if (!open && /[^\x20-\x7e]/.test(key)) throw new Error("الباسورد لازم حروف إنجليزي وأرقام ورموز بس");
+      const changed = ess !== ap.ESSID || key !== (psk.KeyPassphrase || "");
+      if (changed && !(await confirmBox({ title: "حفظ إعدادات الشبكة؟", text: "كل الأجهزة المتصلة بالشبكة دي هتفصل، ولازم تدخلها تاني بالاسم أو الباسورد الجديد.", ok: "احفظ" }))) return;
+      await write(P, "Localnet_WlanBasicAd_WLANSSIDConf_EncryOption", "Apply", [
+        ["Enable", en.querySelector("input").checked ? "1" : "0"], ["_InstID", ap._InstID],
+        ["_PSKCONIG", open ? "N" : "Y"], ["_EAPCONIG", "N"],
+        ["BeaconType", ap.BeaconType], ["WPAAuthMode", ap.WPAAuthMode], ["11iAuthMode", ap["11iAuthMode"]],
+        ["WPAEncryptType", ap.WPAEncryptType], ["11iEncryptType", ap["11iEncryptType"]],
+        ["MasterAuthServerIp", ap.MasterAuthServerIp], ["_InstID_PSK", psk._InstID || ap._InstID + ".PSK1"],
+        ["ESSID", ess], ["ESSIDHideEnable", hide.querySelector("input").checked ? "1" : "0"],
+        ["KeyPassphrase", key], ["Switch_KeyPassType", "0"],
+        ["MasterAuthServerPort", ap.MasterAuthServerPort], ["MasterAuthServerSecret", ap.MasterAuthServerSecret],
+        ["Switch_ServerSecret", "0"], ["MaxUserNum", max.value],
+      ], "اتحفظت إعدادات الشبكة ✅");
+      ap.ESSID = ess; psk.KeyPassphrase = key;
+    }) }, "حفظ");
+    return h("div", { class: "card" },
+      h("h3", null, "📶 ", ap.ESSID || ap.Alias, h("span", { class: "badge sp" }, ap.Alias), h("span", { class: "badge pri" }, secLabel(ap))),
+      h("div", { class: "row", style: "gap:22px;margin-bottom:12px" }, en, hide),
+      h("div", { class: "form-grid" },
+        h("label", null, "اسم الشبكة", name),
+        open ? h("div", { class: "note" }, "الشبكة دي مفتوحة من غير باسورد") : h("label", null, "الباسورد", pw),
+        h("label", null, "أقصى عدد أجهزة", max)),
+      h("div", { class: "form-actions" }, save));
+  }
+
+  function radioAdvanced(rd) {
+    const c = confs.find((x) => x._InstID === rd._InstID);
+    if (!c) return null;
+    const bandChans = chans.filter((x) => x.Band === c.Band);
+    const bws = [...new Set(bandChans.map((x) => x.BandWidth))];
+    const bw = h("select", null, bws.map((b) => h("option", { value: b, selected: b === c.BandWidth }, b)));
+    const ch = h("select");
+    const fillCh = () => {
+      const row = bandChans.find((x) => x.BandWidth === bw.value) || bandChans[0] || { ChannelList: "" };
+      ch.replaceChildren(h("option", { value: "auto" }, "تلقائي (الأفضل)"),
+        ...row.ChannelList.split(",").filter(Boolean).map((n) => h("option", { value: n }, n)));
+      ch.value = c.AutoChannelEnabled === "1" ? "auto" : (row.ChannelList.split(",").includes(c.Channel) ? c.Channel : "auto");
+    };
+    bw.addEventListener("change", fillCh); fillCh();
+    const tx = h("select", null, ["100%", "80%", "60%", "40%", "20%"].map((t) => h("option", { value: t, selected: t === c.TxPower }, t)));
+    const keys = ["_InstID", "BasicDataRates", "OpDataRates", "11nMode", "GreenField", "AutoChannelEnabled", "Band", "Channel", "SideBand", "Standard", "BandWidth", "CardMode", "PowerEnhance", "BeaconInterval", "TxPower"];
+    return h("details", { class: "obj" }, h("summary", null, "إعدادات متقدمة للتردد ده (القناة، العرض، القوة)"),
+      h("div", { class: "body" },
+        h("div", { class: "form-grid" }, h("label", null, "القناة", ch), h("label", null, "عرض القناة", bw), h("label", null, "قوة الإشارة", tx)),
+        h("div", { class: "form-actions" }, h("button", { class: "btn primary", onclick: (e) => busy(e.currentTarget, async () => {
+          if (!(await confirmBox({ title: "تغيير إعدادات الراديو؟", text: "الواي فاي على التردد ده هيفصل ثواني ويرجع.", ok: "غيّر" }))) return;
+          const v = Object.assign({}, c, { AutoChannelEnabled: ch.value === "auto" ? "1" : "0", Channel: ch.value === "auto" ? c.Channel : ch.value, BandWidth: bw.value, TxPower: tx.value });
+          await write(P, "Localnet_WlanBasicAd_WlanBasicAdConf", "Apply", keys.filter((k) => k in v).map((k) => [k, v[k]]), "اتحفظ ✅");
+        }) }, "حفظ"))));
+  }
+
+  const sections = radios.map((rd) => {
+    const mine = aps.filter((a) => a.WLANViewName === rd._InstID);
+    const main1 = mine.slice(0, 1), extra = mine.slice(1);
+    return h("section", { style: "margin-bottom:24px" },
+      h("div", { class: "row between", style: "margin-bottom:10px" },
+        h("h3", { style: "margin:0" }, `تردد ${rd.Band}`),
+        switchEl(rd.RadioStatus === "1", async (on, inp) => {
+          if (!on && !(await confirmBox({ title: `قفل واي فاي ${rd.Band}؟`, text: "كل الأجهزة المتصلة على التردد ده هتفصل.", ok: "اقفل", danger: true }))) { inp.checked = true; return; }
+          try { await setRadio(rd, on); } catch (e) { inp.checked = !on; if (e.message !== "login") toast(e.message, "bad"); }
+        }, "الراديو شغال")),
+      main1.map(ssidCard),
+      extra.length ? h("details", { class: "obj" }, h("summary", null, `شبكات إضافية (${extra.length})`), h("div", { class: "body" }, extra.map(ssidCard))) : null,
+      radioAdvanced(rd));
+  });
+
+  main.replaceChildren(pageHead("الواي فاي", "اسم الشبكة والباسورد والتشغيل والإخفاء"), ...sections);
+};
+
+/* ---------------- Schedules (parental control) ---------------- */
+// الراوتر بيخزن الأيام كرقم ثنائي "أحد اتنين تلات أربع خميس جمعة سبت": الأحد = 64 … السبت = 1
+const DAYS = [["Su", "الأحد"], ["Mo", "الاتنين"], ["Tu", "التلات"], ["We", "الأربع"], ["Th", "الخميس"], ["Fri", "الجمعة"], ["Sa", "السبت"]];
+const dayBit = (i) => 1 << (6 - i);
+const weekText = (w) => {
+  w = Number(w);
+  if (w === 127) return "كل يوم";
+  return DAYS.filter((_, i) => w & dayBit(i)).map((d) => d[1]).join("، ") || "—";
+};
+const pad = (n) => String(n).padStart(2, "0");
+
+VIEWS.schedule = async (main) => {
+  const net = await loadNet();
+  const nameOf = (mac) => (net.list.find((d) => d.mac === normMac(mac)) || {}).name || mac;
+  const rules = net.parent;
+  const MODES = { NotAllowed: "قطع النت", BlackList: "حظر مواقع معينة", WhiteList: "مواقع معينة بس" };
+
+  const table = rules.length ? h("div", { class: "table-wrap" }, h("table", null,
+    h("thead", null, h("tr", null, ["الجهاز", "الأيام", "الوقت", "النوع", "شغالة", ""].map((t) => h("th", null, t)))),
+    h("tbody", null, rules.map((r) => h("tr", null,
+      h("td", null, h("b", null, nameOf(r.ChildId)), h("div", { class: "mono muted" }, normMac(r.ChildId))),
+      h("td", null, weekText(r.Week)),
+      h("td", { class: "mono" }, isAlwaysBlock(r) ? "طول اليوم" : `${pad(r.StartHour)}:${pad(r.StartMin)} ← ${pad(r.EndHour)}:${pad(r.EndMin)}`),
+      h("td", null, MODES[r.FilterMode] || r.FilterMode),
+      h("td", null, switchEl(r.Enable !== "0", async (on, inp) => {
+        try {
+          const f = [["_InstID", r._InstID]];
+          for (const [k, v] of Object.entries(r)) if (k !== "_InstID") f.push([k, k === "Enable" ? (on ? "1" : "0") : v]);
+          await write("Internet_Parent_Ctrl", "ParentCtrl", "Apply", f, on ? "القاعدة اتفعلت" : "القاعدة اتوقفت");
+          r.Enable = on ? "1" : "0";
+        } catch (e) { inp.checked = !on; if (e.message !== "login") toast(e.message, "bad"); }
+      })),
+      h("td", null, h("button", { class: "btn small danger-ghost", onclick: (e) => busy(e.currentTarget, async () => {
+        if (!(await confirmBox({ title: "مسح القاعدة؟", ok: "امسح", danger: true }))) return;
+        await deleteInst("Internet_Parent_Ctrl", "ParentCtrl", r, "اتمسحت"); route();
+      }) }, "مسح"))))))) : h("div", { class: "empty" }, "مفيش مواعيد لسه");
+
+  // add form
+  const devSel = h("select", null, h("option", { value: "" }, "— اختار جهاز —"),
+    net.list.map((d) => h("option", { value: d.mac }, `${d.name} (${d.ip || d.mac})`)), h("option", { value: "manual" }, "اكتب MAC بإيدك…"));
+  const macIn = h("input", { class: "ltr-in hidden", placeholder: "aa:bb:cc:dd:ee:ff" });
+  devSel.addEventListener("change", () => macIn.classList.toggle("hidden", devSel.value !== "manual"));
+  const dayBoxes = DAYS.map(([k, t], i) => { const c = h("input", { type: "checkbox", value: String(dayBit(i)) }); c.checked = true; return h("label", null, c, t); });
+  const hourSel = (v) => h("select", null, Array.from({ length: 24 }, (_, i) => h("option", { value: i, selected: i === v }, pad(i))));
+  const minSel = (v) => h("select", null, Array.from({ length: 60 }, (_, i) => h("option", { value: i, selected: i === v }, pad(i))));
+  const sh = hourSel(0), sm = minSel(0), eh = hourSel(6), em = minSel(0);
+
+  const addBtn = h("button", { class: "btn primary", onclick: (e) => busy(e.currentTarget, async () => {
+    let mac = devSel.value === "manual" ? normMac(macIn.value) : devSel.value;
+    if (!isMac(mac)) throw new Error("اختار جهاز أو اكتب MAC صحيح");
+    const week = dayBoxes.reduce((s, l) => s + (l.querySelector("input").checked ? Number(l.querySelector("input").value) : 0), 0);
+    if (!week) throw new Error("اختار يوم واحد على الأقل");
+    const start = +sh.value * 60 + +sm.value, end = +eh.value * 60 + +em.value;
+    if (end <= start) throw new Error("وقت النهاية لازم بعد وقت البداية (لو عايزها بعد نص الليل اعمل قاعدتين)");
+    await write("Internet_Parent_Ctrl", "ParentCtrl", "Apply", [
+      ["Enable", "1"], ["_InstID", "-1"], ["ChildId", mac], ["Week", String(week)], ["Name", routerName(nameOf(mac), mac)],
+      ["StartHour", sh.value], ["StartMin", sm.value], ["EndHour", eh.value], ["EndMin", em.value], ["FilterMode", "NotAllowed"],
+    ], "اتضافت المواعيد ✅");
+    route();
+  }) }, "إضافة");
+
+  main.replaceChildren(
+    pageHead("مواعيد النت", "اقطع النت عن جهاز في أوقات معينة، زي وقت النوم أو المذاكرة"),
+    h("div", { class: "card" }, h("h3", null, "القواعد الحالية"), table),
+    h("div", { class: "card" }, h("h3", null, "➕ قاعدة جديدة: النت يتقطع في الوقت ده"),
+      h("div", { class: "form-grid" }, h("label", null, "الجهاز", devSel, macIn)),
+      h("label", { style: "margin-top:12px" }, "الأيام", h("div", { class: "days", style: "margin-top:6px" }, dayBoxes)),
+      h("div", { class: "form-grid", style: "margin-top:12px" },
+        h("label", null, "من", h("div", { class: "row", style: "flex-wrap:nowrap;direction:ltr" }, sh, ":", sm)),
+        h("label", null, "لحد", h("div", { class: "row", style: "flex-wrap:nowrap;direction:ltr" }, eh, ":", em))),
+      h("div", { class: "form-actions" }, addBtn))
+  );
+};
+
+/* ---------------- LAN / DHCP ---------------- */
+VIEWS.lan = async (main) => {
+  const P = "Localnet_LanMgrIpv4";
+  const res = await read(P, ["Localnet_LanMgrIpv4_DHCPBasicCfg", "Localnet_LanMgrIpv4_DHCPStaticRule", "Localnet_LanMgrIpv4_DHCPHostInfo"]);
+  const cfg = objs(res, "Localnet_LanMgrIpv4_DHCPBasicCfg", "OBJ_Br0AndDhcpsHosCfg_ID")[0];
+  const statics = objs(res, "Localnet_LanMgrIpv4_DHCPStaticRule");
+  const hosts = objs(res, "Localnet_LanMgrIpv4_DHCPHostInfo");
+
+  const cfgCard = cfg ? h("div", { class: "card" }, h("h3", null, "إعدادات الشبكة الداخلية و DHCP"),
+    smartForm({
+      page: P, lua: "Localnet_LanMgrIpv4_DHCPBasicCfg", inst: cfg,
+      order: ["ServerEnable", "IPAddr", "SubnetMask", "MinAddress", "MaxAddress", "SubMask", "LeaseTime", "DnsServerSource", "DNSServer1", "DNSServer2"],
+      beforeSave: async (v) => {
+        if (v.IPAddr !== cfg.IPAddr) return confirmBox({ title: "تغيير IP الراوتر؟", text: `عنوان الراوتر هيبقى ${v.IPAddr}. السيرفر المحلي هيحتاج تشغله تاني بـ --router ${v.IPAddr}.`, ok: "غيّر", danger: true });
+        return true;
+      },
+    })) : null;
+
+  const staticRows = statics.length ? h("div", { class: "table-wrap" }, h("table", null,
+    h("thead", null, h("tr", null, ["الاسم", "MAC", "IP", ""].map((t) => h("th", null, t)))),
+    h("tbody", null, statics.map((r) => h("tr", null, h("td", null, r.Name), h("td", { class: "mono" }, r.MACAddr), h("td", { class: "mono" }, r.IPAddr),
+      h("td", null, h("button", { class: "btn small danger-ghost", onclick: (e) => busy(e.currentTarget, async () => {
+        await deleteInst(P, "Localnet_LanMgrIpv4_DHCPStaticRule", r, "اتمسح"); route();
+      }) }, "مسح"))))))) : h("div", { class: "empty" }, "مفيش IP ثابت لأي جهاز");
+
+  const sName = h("input", { placeholder: "مثال: laptop" }), sMac = h("input", { class: "ltr-in", placeholder: "aa:bb:cc:dd:ee:ff" }), sIp = h("input", { class: "ltr-in", placeholder: "192.168.1.50" });
+  const pick = h("select", { onchange: () => { const x = hosts.find((d) => d.MACAddr === pick.value); if (x) { sMac.value = x.MACAddr; sIp.value = x.IPAddr; sName.value = routerName(x.HostName, x.MACAddr); } } },
+    h("option", { value: "" }, "— اختار من الأجهزة —"), hosts.map((d) => h("option", { value: d.MACAddr }, `${d.HostName || "بدون اسم"} (${d.IPAddr})`)));
+
+  main.replaceChildren(
+    pageHead("الشبكة و DHCP", "عنوان الراوتر، توزيع الـ IP، وتثبيت IP لجهاز"),
+    cfgCard,
+    h("div", { class: "card" }, h("h3", null, "📌 أجهزة ليها IP ثابت"), staticRows,
+      h("div", { class: "form-grid", style: "margin-top:14px" }, h("label", null, "اختار جهاز", pick), h("label", null, "الاسم (إنجليزي)", sName), h("label", null, "MAC", sMac), h("label", null, "IP", sIp)),
+      h("div", { class: "form-actions" }, h("button", { class: "btn primary", onclick: (e) => busy(e.currentTarget, async () => {
+        if (!isMac(sMac.value)) throw new Error("الـ MAC مكتوب غلط"); if (!isIp(sIp.value)) throw new Error("الـ IP مكتوب غلط");
+        await write(P, "Localnet_LanMgrIpv4_DHCPStaticRule", "Apply", [["_InstID", "-1"], ["MACAddr", normMac(sMac.value)], ["IPAddr", sIp.value.trim()], ["Name", routerName(sName.value, sMac.value)]], "اتثبت ✅");
+        route();
+      }) }, "إضافة"))),
+    h("div", { class: "card" }, h("h3", null, "الأجهزة اللي خدت IP من الراوتر"),
+      hosts.length ? h("div", { class: "table-wrap" }, h("table", null,
+        h("thead", null, h("tr", null, ["الجهاز", "IP", "MAC", "المنفذ", "باقي (ثانية)"].map((t) => h("th", null, t)))),
+        h("tbody", null, hosts.map((d) => h("tr", null, h("td", null, d.HostName || "—"), h("td", { class: "mono" }, d.IPAddr), h("td", { class: "mono" }, d.MACAddr), h("td", null, connName(d.PhyPortName)), h("td", { class: "mono" }, d.ExpiredTime))))))
+        : h("div", { class: "empty" }, "مفيش"))
+  );
+};
+
+/* ---------------- Port forwarding & DMZ ---------------- */
+VIEWS.ports = async (main) => {
+  const pf = await read("Internet_PortForwarding", ["PortForwarding"]);
+  const rules = objs(pf, "PortForwarding");
+  const dmzRes = await read("Internet_Dmz", ["Ipv4Dmz"]);
+  const dmz = objs(dmzRes, "Ipv4Dmz")[0];
+  let hosts = [];
+  try { hosts = objs(await read("Localnet_LanMgrIpv4", ["Localnet_LanMgrIpv4_DHCPHostInfo"]), "Localnet_LanMgrIpv4_DHCPHostInfo"); } catch (e) { if (e.message === "login") throw e; }
+
+  const PF = (fields, msg) => write("Internet_PortForwarding", "PortForwarding", "Apply", fields, msg);
+  const range = (a, b) => (b && b !== a ? `${a}-${b}` : a);
+  const list = rules.length ? h("div", { class: "table-wrap" }, h("table", null,
+    h("thead", null, h("tr", null, ["الاسم", "البروتوكول", "بورت خارجي", "رايح على", "شغال", ""].map((t) => h("th", null, t)))),
+    h("tbody", null, rules.map((r) => h("tr", null,
+      h("td", null, r.Alias || "—"), h("td", null, r.Protocol === "BOTH" ? "TCP+UDP" : r.Protocol),
+      h("td", { class: "mono" }, range(r.ExternalPort, r.ExternalPortEndRange)),
+      h("td", { class: "mono" }, `${r.InternalClient}:${range(r.InternalPort, r.InternalPortEndRange)}`),
+      h("td", null, switchEl(r.Enable === "1", async (on, inp) => {
+        try {
+          const f = [["_InstID", r._InstID]];
+          for (const [k, v] of Object.entries(r)) if (k !== "_InstID") f.push([k, k === "Enable" ? (on ? "1" : "0") : v]);
+          await PF(f, on ? "اتفعّل" : "اتوقف"); r.Enable = on ? "1" : "0";
+        } catch (e) { inp.checked = !on; if (e.message !== "login") toast(e.message, "bad"); }
+      })),
+      h("td", null, h("button", { class: "btn small danger-ghost", onclick: (e) => busy(e.currentTarget, async () => {
+        if (!(await confirmBox({ title: "مسح البورت؟", ok: "امسح", danger: true }))) return;
+        await deleteInst("Internet_PortForwarding", "PortForwarding", r, "اتمسح"); route();
+      }) }, "مسح"))))))) : h("div", { class: "empty" }, "مفيش بورتات مفتوحة");
+
+  const alias = h("input", { placeholder: "مثال: camera" });
+  const proto = h("select", null, h("option", { value: "TCP" }, "TCP"), h("option", { value: "UDP" }, "UDP"), h("option", { value: "BOTH" }, "TCP + UDP"));
+  const ext = h("input", { type: "number", min: "1", max: "65535", placeholder: "8080" });
+  const extEnd = h("input", { type: "number", min: "1", max: "65535", placeholder: "اختياري" });
+  const client = h("input", { class: "ltr-in", placeholder: "192.168.1.50", list: "pfHosts" });
+  const inPort = h("input", { type: "number", min: "1", max: "65535", placeholder: "زي الخارجي" });
+  const hostsList = h("datalist", { id: "pfHosts" }, hosts.map((d) => h("option", { value: d.IPAddr }, d.HostName || d.MACAddr)));
+
+  const addBtn = h("button", { class: "btn primary", onclick: (e) => busy(e.currentTarget, async () => {
+    const e1 = +ext.value, e2 = +(extEnd.value || ext.value), i1 = +(inPort.value || ext.value);
+    if (!(e1 >= 1 && e1 <= 65535) || !(e2 >= e1 && e2 <= 65535)) throw new Error("البورت الخارجي غلط");
+    if (!isIp(client.value)) throw new Error("اكتب IP الجهاز صح");
+    const i2 = i1 + (e2 - e1);
+    await PF([["Enable", "1"], ["_InstID", "-1"], ["RemoteHost", ""], ["RemoteHostEndRange", ""], ["AllInterface", ""], ["Interface", ""],
+      ["Alias", alias.value.replace(/[^A-Za-z0-9_\-]/g, "").slice(0, 28) || "rule" + e1],
+      ["Protocol", proto.value], ["InternalClient", client.value.trim()], ["ExternalPort", String(e1)], ["ExternalPortEndRange", String(e2)],
+      ["InternalPort", String(i1)], ["InternalPortEndRange", String(i2)]], "البورت اتفتح ✅");
+    route();
+  }) }, "افتح البورت");
+
+  main.replaceChildren(
+    pageHead("فتح البورتات", "وجّه بورت من النت لجهاز في البيت (كاميرات، سيرفر ألعاب…)"),
+    h("div", { class: "card" }, h("h3", null, "البورتات المفتوحة"), list),
+    h("div", { class: "card" }, h("h3", null, "➕ فتح بورت جديد"), hostsList,
+      h("div", { class: "form-grid" }, h("label", null, "الاسم (إنجليزي)", alias), h("label", null, "البروتوكول", proto),
+        h("label", null, "البورت الخارجي", ext), h("label", null, "لحد بورت (لو رينج)", extEnd),
+        h("label", null, "IP الجهاز", client), h("label", null, "البورت على الجهاز", inPort)),
+      h("div", { class: "form-actions" }, addBtn)),
+    dmz ? h("div", { class: "card" }, h("h3", null, "DMZ — افتح كل البورتات لجهاز واحد"),
+      h("div", { class: "note", style: "margin-bottom:12px" }, "خلي بالك: الـ DMZ بيكشف الجهاز ده للنت بالكامل."),
+      smartForm({ page: "Internet_Dmz", lua: "Ipv4Dmz", inst: dmz, order: ["Enable", "InternalClient"] })) : null
+  );
+};
+
+/* ---------------- Internet ---------------- */
+const WAN_LUA = "Internet_Internet?TypeUplink=1&pageType=1";
+const activeWan = (res) => {
+  const all = objs(res, WAN_LUA, "ID_WAN_COMFIG");
+  return all.find((w) => w.ConnStatus === "Connected" && w.IPAddress) || all.find((w) => w.ConnStatus === "Connected") || null;
+};
+
+VIEWS.internet = async (main) => {
+  const res = await read("Internet_AdminInternetStatus_DSL", ["internet_dsl_interface", WAN_LUA]);
+  const l = objs(res, "internet_dsl_interface")[0] || {};
+  const wan = activeWan(res) || {};
+  const up = /up|showtime/i.test(l.Status || "");
+  const kv = (k, v, unit = "") => h("tr", null, h("th", null, k), h("td", { class: "mono" }, v === undefined || v === "" ? "—" : v + unit));
+  const mb = (x) => (x ? (Number(x) / 1000).toFixed(2) + " ميجا" : "—");
+  const dur = (s) => { s = Number(s); if (!s) return "—"; const d = Math.floor(s / 86400), hh = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60); return `${d ? d + " يوم " : ""}${hh} ساعة ${m} دقيقة`; };
+  main.replaceChildren(
+    pageHead("الإنترنت", "حالة خط الـ DSL وجودة الإشارة",
+      h("button", { class: "btn", onclick: route }, "⟳ تحديث")),
+    h("div", { class: "grid cols-4" },
+      h("div", { class: "card stat" }, h("span", { class: "label" }, "الحالة"), h("span", { class: "value row" }, h("span", { class: "dot " + (up ? "ok" : "bad") }), up ? "متصل" : (l.Status || "—"))),
+      h("div", { class: "card stat" }, h("span", { class: "label" }, "سرعة التحميل"), h("span", { class: "value" }, mb(l.Downstream_current_rate)), h("span", { class: "sub" }, "أقصى للخط: " + mb(l.Downstream_max_rate))),
+      h("div", { class: "card stat" }, h("span", { class: "label" }, "سرعة الرفع"), h("span", { class: "value" }, mb(l.Upstream_current_rate)), h("span", { class: "sub" }, "أقصى للخط: " + mb(l.Upstream_max_rate))),
+      h("div", { class: "card stat" }, h("span", { class: "label" }, "شغال من"), h("span", { class: "value", style: "font-size:18px" }, dur(l.Showtime_start)))),
+    h("div", { class: "card", style: "margin-top:16px" }, h("h3", null, "اتصال الإنترنت (WAN)"),
+      wan.WANCName ? h("div", { class: "table-wrap" }, h("table", null, h("tbody", null,
+        kv("الـ IP الخارجي", wan.IPAddress), kv("البوابة", wan.GateWay), kv("DNS", [wan.DNS1, wan.DNS2].filter((x) => x && x !== "0.0.0.0").join(" ، ")),
+        kv("نوع الاتصال", (wan.wantype || "").toUpperCase()), kv("يوزر الـ PPPoE", wan.UserName),
+        kv("متصل من", dur(wan.UpTime)), kv("MTU", wan.MTU), kv("اسم الاتصال", wan.WANCName)))) : h("div", { class: "empty" }, "مفيش اتصال WAN شغال")),
+    h("div", { class: "card" }, h("h3", null, "تفاصيل الخط"),
+      h("div", { class: "table-wrap" }, h("table", null, h("tbody", null,
+        kv("نوع الخط", l.Module_type), kv("البروفايل", l.CurrentProfile),
+        kv("SNR تحميل (أعلى أحسن)", l.Downstream_noise_margin, " dB"), kv("SNR رفع", l.Upstream_noise_margin, " dB"),
+        kv("التوهين تحميل (أقل أحسن)", l.Downstream_attenuation, " dB"), kv("التوهين رفع", l.Upstream_attenuation, " dB"),
+        kv("قوة الإشارة تحميل", l.Downstream_power, " dBm"), kv("قوة الإشارة رفع", l.Upstream_power, " dBm"),
+        kv("أخطاء CRC تحميل", l.DownCrc_errors), kv("أخطاء CRC رفع", l.UpCrc_errors), kv("أخطاء FEC", l.Fec_errors),
+        kv("مرات إعادة الاتصال", l.Link_retrain))))),
+    h("div", { class: "card" }, h("h3", null, "إعدادات تانية للإنترنت"),
+      h("div", { class: "row" }, [["Internet_Dsl", "WAN"], ["Internet_Ddns", "DDNS"], ["Internet_sntp", "الوقت"], ["Internet_QoS_Basic", "QoS"], ["Internet_UPnP", "UPnP"], ["Internet_IGMP", "Multicast"]]
+        .map(([p, t]) => h("a", { class: "btn", href: "#page/" + p }, t))))
+  );
+};
+
+/* ---------------- System ---------------- */
+async function doReboot(btn) {
+  if (!(await confirmBox({ title: "إعادة تشغيل الراوتر؟", text: "النت هيقطع حوالي دقيقتين ويرجع لوحده.", ok: "اعمل ريستارت", danger: true }))) return;
+  await busy(btn, async () => {
+    await write("ManagDiag_DeviceManag", "deviceManag", "Restart", []);
+    rebootWait("الراوتر بيعيد التشغيل… استنى دقيقتين وبعدين سجل دخول تاني.");
+  });
+}
+function rebootWait(msg) {
+  modal((card) => card.append(h("h3", null, "⏳ لحظة"), h("p", { class: "muted" }, msg), spinner()));
+  setTimeout(() => { $("#modal").classList.add("hidden"); showLogin("لو الراوتر رجع، سجل دخول تاني."); }, 100000);
+}
+
+VIEWS.system = async (main) => {
+  const acc = objs(await read("ManagDiag_AccountManag", ["accountManag"]), "accountManag")[0];
+  const lt = objs(await read("ManagDiag_LoginTimeout", ["ManagDiag_LoginTimeout"]), "ManagDiag_LoginTimeout")[0];
+  const fw = await read("Internet_Security_Firewall", ["FirewallConf"]);
+  const fwInst = objs(fw, "FirewallConf")[0];
+
+  const oldPw = pwInput(""), newPw = pwInput(""), newPw2 = pwInput("");
+  const accCard = acc ? h("div", { class: "card" }, h("h3", null, "🔐 باسورد دخول الراوتر"),
+    h("div", { class: "form-grid" }, h("label", null, "اسم المستخدم", h("input", { value: acc.Username, disabled: true })),
+      h("label", null, "الباسورد الحالي", oldPw), h("label", null, "الباسورد الجديد", newPw), h("label", null, "تأكيد الجديد", newPw2)),
+    h("div", { class: "form-actions" }, h("button", { class: "btn primary", onclick: (e) => busy(e.currentTarget, async () => {
+      const a = oldPw.input.value, b = newPw.input.value;
+      if (!a) throw new Error("اكتب الباسورد الحالي");
+      if (b.length < 8) throw new Error("الباسورد الجديد لازم 8 حروف على الأقل");
+      if (b !== newPw2.input.value) throw new Error("الباسورد الجديد مش زي التأكيد");
+      if (/[^\x21-\x7e]/.test(b)) throw new Error("استخدم حروف إنجليزي وأرقام ورموز بس");
+      await write("ManagDiag_AccountManag", "accountManag", "Apply", [["_InstID", acc._InstID], ["Right", acc.Right], ["Username", acc.Username], ["Password", a], ["NewPassword", b]], "الباسورد اتغير ✅ استخدمه المرة الجاية");
+      oldPw.input.value = newPw.input.value = newPw2.input.value = "";
+    }) }, "غيّر الباسورد"))) : null;
+
+  let links = {};
+  try { links = (await call("status")).links || {}; } catch (e) { if (e.message === "login") throw e; }
+  const linkRow = (title, url, note) => h("div", { style: "margin-bottom:10px" }, h("b", null, title), h("div", { class: "row" },
+    h("code", null, url), h("button", { class: "btn small", onclick: () => { navigator.clipboard && navigator.clipboard.writeText(url).then(() => toast("اتنسخ", "ok")); } }, "نسخ")),
+    note ? h("div", { class: "hint" }, note) : null);
+  const phoneCard = h("div", { class: "card" }, h("h3", null, "📲 افتح اللوحة من الموبايل"),
+    links.lan ? linkRow("في البيت (على نفس الواي فاي)", links.lan) : null,
+    links.tailscale ? linkRow("من أي مكان (Tailscale)", links.tailscale, "لازم تطبيق Tailscale يبقى شغال على الموبايل ومسجل بنفس الحساب.")
+      : h("p", { class: "muted", style: "margin:0" }, "عشان تفتحها من برا البيت: سطّب تطبيق Tailscale على الكمبيوتر ده وعلى الموبايل، وسجل بنفس الحساب على الاتنين، وبعدين شغّل start.bat تاني. هيظهر هنا لينك تفتحه من أي حتة."));
+
+  main.replaceChildren(
+    pageHead("الصيانة والأمان"),
+    phoneCard,
+    h("div", { class: "grid cols-2" },
+      h("div", { class: "card" }, h("h3", null, "🔄 إعادة التشغيل"), h("p", { class: "muted" }, "بيحل مشاكل كتير لما النت يبقى بطيء أو بيقطع."),
+        h("button", { class: "btn danger", onclick: (e) => doReboot(e.currentTarget) }, "إعادة تشغيل الراوتر")),
+      h("div", { class: "card" }, h("h3", null, "⚠️ ضبط المصنع"), h("p", { class: "muted" }, "بيمسح كل الإعدادات، وهتحتاج تظبط النت والواي فاي من الأول."),
+        h("button", { class: "btn danger-ghost", onclick: async (e) => {
+          if (!(await confirmBox({ title: "ضبط المصنع؟", text: "كل حاجة هتتمسح: باسورد الواي فاي، الحظر، البورتات، وإعدادات النت. مفيش رجوع.", ok: "امسح كل حاجة", danger: true, typeToConfirm: "امسح" }))) return;
+          await busy(e.currentTarget, async () => { await write("ManagDiag_DeviceManag", "deviceManag", "Reset", []); rebootWait("الراوتر بيرجع لإعدادات المصنع… ده بياخد كام دقيقة. بعدها ادخل بالباسورد اللي على ضهر الراوتر."); });
+        } }, "رجّع الراوتر لضبط المصنع"))),
+    accCard,
+    lt ? h("div", { class: "card" }, h("h3", null, "⏱️ الخروج التلقائي من صفحة الراوتر"),
+      h("p", { class: "muted" }, "اللوحة دي بتفضل داخلة طول ما هي مفتوحة، فالإعداد ده بيفرق بس في صفحة الراوتر الأصلية."),
+      smartForm({ page: "ManagDiag_LoginTimeout", lua: "ManagDiag_LoginTimeout", inst: lt, noInstId: true })) : null,
+    fwInst ? h("div", { class: "card" }, h("h3", null, "🛡️ الجدار الناري"), smartForm({ page: "Internet_Security_Firewall", lua: "FirewallConf", inst: fwInst })) : null,
+    h("div", { class: "card" }, h("h3", null, "أدوات تانية"),
+      h("div", { class: "row" }, [["Internet_Security_SecFilter", "فلترة المواقع والـ IP"], ["Internet_Security_LocalServiceCtl", "التحكم في الخدمات"], ["ManagDiag_LogManag", "السجلات"], ["ManagDiag_arpTable", "جدول ARP"], ["ManagDiag_macTable", "جدول MAC"], ["ManagDiag_RemoteManag", "TR-069"], ["ManagDiag_StatusManag", "معلومات الجهاز"]]
+        .map(([p, t]) => h("a", { class: "btn", href: "#page/" + p }, t))))
+  );
+};
+
+/* ---------------- generic: every page of the router ---------------- */
+const CATALOG = [
+  ["🌐 الإنترنت", [
+    ["Internet_AdminInternetStatus_DSL", "حالة الـ DSL"], ["Internet_Dsl", "WAN وإعدادات الخط"], ["Internet_InternetStatus_Internet3GStatus", "3G"],
+    ["Internet_QoS_Basic", "QoS عام"], ["Internet_QoS_type", "QoS تصنيف"], ["Internet_QoS_Congestion", "QoS الزحمة"], ["Internet_QoS_speed", "QoS تحديد السرعة"],
+    ["Internet_Security_Firewall", "الجدار الناري"], ["Internet_Security_SecFilter", "الفلاتر (مواقع / IP)"], ["Internet_Security_LocalServiceCtl", "التحكم في الخدمات"], ["Internet_Alg", "ALG"],
+    ["app_ipmapping_conf", "IP Mapping"], ["Internet_Dmz", "DMZ"], ["Internet_PortForwarding", "Port Forwarding"],
+    ["Internet_Parent_Ctrl", "التحكم الأبوي"], ["Internet_Ddns", "DDNS"], ["Internet_sntp", "الوقت SNTP"], ["Internet_PortBinding", "Port Binding"],
+    ["Internet_IGMP", "Multicast"], ["Internet_Tunnel_4in6Status", "DSLite"]]],
+  ["🏠 الشبكة المحلية", [
+    ["Localnet_LocalnetStatusAd", "الحالة والأجهزة"], ["Localnet_WlanBasicAd", "WLAN أساسي"], ["Localnet_WlanAdvanced", "WLAN متقدم (فلتر MAC)"],
+    ["Localnet_PublicWifi", "Public WiFi"], ["Localnet_LocalWLAN_WDS", "WDS"], ["Localnet_LocalWLAN_WPS", "WPS"], ["Localnet_WLAN_Radar", "WLAN Radar"],
+    ["Localnet_LanMgrIpv4", "LAN و DHCP"], ["Localnet_RouteIpv4", "Routing IPv4"], ["Localnet_RouteIpv6", "Routing IPv6"],
+    ["Localnet_ftp", "FTP"], ["Internet_UPnP", "UPnP"], ["Localnet_DMS", "DMS"], ["Localnet_Dns_Server", "DNS"]]],
+  ["⚙️ الإدارة والتشخيص", [
+    ["ManagDiag_StatusManag", "معلومات الجهاز"], ["ManagDiag_AccountManag", "الحسابات"], ["ManagDiag_LoginTimeout", "مهلة الدخول"],
+    ["ManagDiag_DeviceManag", "إدارة النظام"], ["ManagDiag_MirroManag", "Mirror"], ["ManagDiag_RemoteManag", "TR-069"],
+    ["ManagDiag_LogManag", "السجلات"], ["ManagDiag_DiagnosisManag", "التشخيص"], ["ManagDiag_arpTable", "جدول ARP"],
+    ["ManagDiag_macTable", "جدول MAC"], ["ManagDiag_ipv6switch", "IPv6"], ["ManagDiag_LanManag", "Ethernet WAN"]]],
+];
+const pageTitle = (p) => { for (const [, items] of CATALOG) for (const [k, t] of items) if (k === p) return t; return p; };
+
+VIEWS.all = async (main) => {
+  main.replaceChildren(
+    pageHead("كل الإعدادات", "كل صفحة في الراوتر الأصلي موجودة هنا. أي تعديل بيتنفذ على الراوتر على طول."),
+    h("div", { class: "note", style: "margin-bottom:16px" }, "الصفحات دي بتعرض إعدادات الراوتر بأسمائها الأصلية. متغيرش حاجة مش فاهمها."),
+    h("div", { class: "catalog" }, CATALOG.map(([title, items]) => h("div", { class: "card" }, h("h3", null, title),
+      items.map(([p, t]) => h("a", { href: "#page/" + p }, t, h("span", { class: "muted" }, "‹"))))))
+  );
+};
+
+VIEWS.page = async (main, page) => {
+  if (!/^\w+$/.test(page || "")) { location.hash = "#all"; return; }
+  const res = await read(page, null);
+  const blocks = [];
+  for (const [lua, data] of Object.entries(res)) {
+    const objsMap = data.objs || {};
+    const keys = Object.keys(objsMap);
+    if (!keys.length && data.status !== "SUCC") {
+      blocks.push(h("div", { class: "card" }, h("h3", null, lua), h("p", { class: "muted" }, "مش متاحة: " + (data.status || data.error || ""))));
+      continue;
+    }
+    const card = h("div", { class: "card" }, h("h3", null, prettyLua(lua)));
+    if (!keys.length) card.append(h("div", { class: "empty" }, "مفيش بيانات"));
+    for (const obj of keys) {
+      const items = objsMap[obj];
+      if (!items.length) { card.append(h("div", { class: "empty" }, `${obj}: مفيش عناصر`)); continue; }
+      const multi = items.length > 1;
+      items.forEach((inst, i) => {
+        const title = inst.Alias || inst.Name || inst.ESSID || inst.HostName || inst._InstID || `#${i + 1}`;
+        card.append(h("details", { class: "obj", open: !multi }, h("summary", null, title, h("span", { class: "badge" }, obj.replace(/^OBJ_|_ID$/g, ""))),
+          h("div", { class: "body" }, smartForm({ page, lua, inst, deletable: multi, onDone: route }))));
+      });
+      if (multi) {
+        const tmpl = {}; for (const k of Object.keys(items[0])) tmpl[k] = k === "_InstID" ? "-1" : "";
+        card.append(h("details", { class: "obj" }, h("summary", null, "➕ إضافة عنصر جديد"),
+          h("div", { class: "body" }, smartForm({ page, lua, inst: tmpl, isNew: true, onDone: route }))));
+      }
+    }
+    blocks.push(card);
+  }
+  main.replaceChildren(
+    pageHead(pageTitle(page), page, h("a", { class: "btn", href: "#all" }, "→ رجوع"), h("button", { class: "btn", onclick: route }, "⟳ تحديث")),
+    ...(blocks.length ? blocks : [h("div", { class: "card empty" }, "الصفحة دي مفيهاش إعدادات تتقري")])
+  );
+};
+const prettyLua = (l) => l.replace(/^(Localnet|Internet|ManagDiag)_/, "").replace(/_/g, " ");
+
+/* smartForm: يعرض أي عنصر من الراوتر كفورم، ويبعت كل الحقول بنفس ترتيبها مع التعديلات */
+function smartForm({ page, lua, inst, order, hide = [], deletable = false, isNew = false, noInstId = false, beforeSave, onDone }) {
+  const keys = Object.keys(inst).filter((k) => k !== "_InstID");
+  const shown = (order ? [...order.filter((k) => keys.includes(k)), ...keys.filter((k) => !order.includes(k))] : keys).filter((k) => !hide.includes(k));
+  const inputs = {};
+  const grid = h("div", { class: "kv" });
+  for (const k of shown) {
+    const v = inst[k] ?? "";
+    let ctl;
+    if (isBoolKey(k, v)) { ctl = switchEl(v === "1"); inputs[k] = () => (ctl.querySelector("input").checked ? "1" : "0"); grid.append(h("div", null, h("label", null, label(k), h("small", null, k)), ctl)); continue; }
+    if (isSecretKey(k)) { ctl = pwInput(v); inputs[k] = () => ctl.input.value; }
+    else { ctl = h("input", { value: v, class: /^[\d.:\-a-fA-F]+$/.test(v) ? "ltr-in" : "" }); inputs[k] = () => ctl.value; }
+    grid.append(h("label", null, label(k), h("small", null, k), ctl));
+  }
+  const collect = () => { const v = Object.assign({}, inst); for (const k of shown) v[k] = inputs[k](); return v; };
+  const save = h("button", { class: "btn primary", onclick: (e) => busy(e.currentTarget, async () => {
+    const v = collect();
+    if (beforeSave && !(await beforeSave(v))) return;
+    const f = noInstId ? [] : [["_InstID", inst._InstID ?? ""]];
+    for (const k of keys) f.push([k, v[k]]);
+    await write(page, lua, "Apply", f, isNew ? "اتضاف ✅" : "اتحفظ ✅");
+    Object.assign(inst, v);
+    if (onDone && isNew) onDone();
+  }) }, isNew ? "إضافة" : "حفظ");
+  const del = deletable ? h("button", { class: "btn danger-ghost", onclick: (e) => busy(e.currentTarget, async () => {
+    if (!(await confirmBox({ title: "مسح العنصر ده؟", ok: "امسح", danger: true }))) return;
+    await deleteInst(page, lua, inst, "اتمسح"); if (onDone) onDone();
+  }) }, "مسح") : null;
+  return h("div", null, grid, h("div", { class: "form-actions" }, save, del));
+}
+
+/* ================= boot ================= */
+$("#loginForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = $("#loginBtn"), err = $("#loginErr");
+  err.classList.add("hidden");
+  btn.disabled = true; btn.textContent = "جاري الدخول…";
+  try {
+    const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: $("#lUser").value, password: $("#lPass").value }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) throw new Error(j.error || "مقدرتش أدخل");
+    $("#lPass").value = "";
+    showApp();
+  } catch (ex) {
+    err.textContent = /fetch/i.test(ex.message) ? "السيرفر المحلي مش شغال. شغّل start.bat." : ex.message;
+    err.classList.remove("hidden");
+  } finally { btn.disabled = false; btn.textContent = "دخول"; }
+});
+$$("[data-eye]").forEach((b) => b.addEventListener("click", () => { const i = document.getElementById(b.dataset.eye); i.type = i.type === "password" ? "text" : "password"; }));
+$$(".side a").forEach((a) => a.addEventListener("click", () => { location.hash = "#" + a.dataset.view; }));
+$("#menuBtn").addEventListener("click", () => { $("#side").classList.toggle("open"); $("#scrim").classList.toggle("open"); });
+$("#scrim").addEventListener("click", () => { $("#side").classList.remove("open"); $("#scrim").classList.remove("open"); });
+$("#refreshBtn").addEventListener("click", route);
+$("#logoutBtn").addEventListener("click", async () => { try { await call("logout"); } catch {} showLogin("خرجت. الراوتر بقى فاضي تقدر تدخله من أي مكان."); });
+$("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") { /* keep modal: explicit buttons only */ } });
+window.addEventListener("hashchange", () => { if (!$("#app").classList.contains("hidden")) route(); });
+
+(async () => {
+  try {
+    const r = await fetch("/api/status", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    const j = await r.json();
+    if (j.router) $("#routerPill").textContent = "الراوتر " + j.router;
+    if (j.loggedIn) showApp(); else showLogin();
+  } catch { showLogin("السيرفر المحلي مش شغال. شغّل start.bat."); }
+})();
