@@ -1,8 +1,12 @@
 /* لوحة الراوتر السهلة — واجهة الموقع
- * كل الكلام مع الراوتر بيعدي على السيرفر المحلي (server.py) من خلال:
- *   POST /api/read   {page, luas}                 -> بيانات الصفحة
- *   POST /api/write  {page, lua, action, fields}  -> تنفيذ تغيير على الراوتر
+ * الكلام مع الراوتر بيعدي بطريقة من الاتنين:
+ *  - وضع العلامة (bookmark): inject.js بيفتح اللوحة جوه صفحة الراوتر نفسها، واللوحة بتكلم الراوتر مباشرة (Direct تحت).
+ *  - البرنامج الصغير (server.py) من خلال:
+ *      POST /api/read   {page, luas}                 -> بيانات الصفحة
+ *      POST /api/write  {page, lua, action, fields}  -> تنفيذ تغيير على الراوتر
+ * The whole file is wrapped in a function so it never clashes with the router page's own globals.
  */
+(() => {
 "use strict";
 
 /* ================= helpers ================= */
@@ -117,7 +121,9 @@ async function busy(btn, fn) {
 // The page is either served by server.py itself (http://localhost:8080, the PC's LAN address,
 // or https://<PC IP>:8443), or opened from GitHub Pages. From GitHub it talks to server.py:
 // on the PC at http://localhost:8080, on a phone at https://<PC IP>:8443 (from the phone link).
-const HOSTED = location.protocol === "https:" && !/^[\d.]+(:\d+)?$/.test(location.host);
+// Bookmark mode: inject.js opened the panel inside the router's own page, so it talks to the router directly.
+const DIRECT = !!window.RP_DIRECT;
+const HOSTED = !DIRECT && location.protocol === "https:" && !/^[\d.]+(:\d+)?$/.test(location.host);
 (() => {   // the phone link carries ?helper=<PC IP>:<port>
   const q = new URLSearchParams(location.search).get("helper");
   if (HOSTED && q && /^\d{1,3}(\.\d{1,3}){3}:\d{2,5}$/.test(q)) {
@@ -137,7 +143,230 @@ function showNoHelper() {
   showLogin(NO_HELPER);
   if (VIA_PHONE_LINK) { $("#trustLink").href = API + "/trust"; $("#trustBox").classList.remove("hidden"); }
 }
+/* ---------- SHA-256 (pure JS: crypto.subtle is missing on http:// router pages) ---------- */
+const SHA_K = [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2];
+function sha256hex(str) {
+  const bytes = new TextEncoder().encode(str);
+  const len = bytes.length, total = ((len + 9 + 63) >> 6) << 6;
+  const m = new Uint8Array(total); m.set(bytes); m[len] = 0x80;
+  const dv = new DataView(m.buffer);
+  dv.setUint32(total - 4, (len * 8) >>> 0); dv.setUint32(total - 8, Math.floor(len / 0x20000000));
+  const H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+  const w = new Int32Array(64);
+  const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+  for (let o = 0; o < total; o += 64) {
+    for (let i = 0; i < 16; i++) w[i] = dv.getInt32(o + i * 4);
+    for (let i = 16; i < 64; i++) {
+      const a = w[i - 15], b = w[i - 2];
+      w[i] = (w[i - 16] + (rotr(a, 7) ^ rotr(a, 18) ^ (a >>> 3)) + w[i - 7] + (rotr(b, 17) ^ rotr(b, 19) ^ (b >>> 10))) | 0;
+    }
+    let [a, b, c, d, e, f, g, k] = H;
+    for (let i = 0; i < 64; i++) {
+      const t1 = (k + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + SHA_K[i] + w[i]) | 0;
+      const t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+      k = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+    }
+    [a, b, c, d, e, f, g, k].forEach((v, i) => { H[i] = (H[i] + v) | 0; });
+  }
+  return H.map((x) => (x >>> 0).toString(16).padStart(8, "0")).join("");
+}
+
+/* ---------- Direct: the same router protocol as server.py, run in the browser on the router's own page ---------- */
+const Direct = (() => {
+  const NAME_RE = /^[A-Za-z0-9_]{1,80}$/;
+  const QUERY_RE = /^(\w{1,40}=[\w\-]{0,40}(&\w{1,40}=[\w\-]{0,40}){0,5})?$/;
+  const SKIP_LUAS = /Query_AccessDevice|Prevent|Upgrade_Query|Diagnosis\w*Req|queryDir|template_token/;
+  const TMP_RE = /_sessionTmpToken\s*=\s*["']([^"']*)["']/;
+  const ACTIONS = ["Apply", "Delete", "Restart", "Reset"];
+  const XHR = { "X-Requested-With": "XMLHttpRequest" };
+  const FORM = "application/x-www-form-urlencoded";
+  class Lost extends Error {}
+  class RouterErr extends Error {}
+  let loggedIn = false, user = "", chain = Promise.resolve();
+  // the router only answers data requests for the page loaded last, so one request at a time
+  const locked = (fn) => { const p = chain.then(fn, fn); chain = p.catch(() => {}); return p; };
+  const dec = (s) => s.replace(/\\x([0-9a-fA-F]{2})/g, (_, x) => String.fromCharCode(parseInt(x, 16)));
+  async function req(method, path, body, headers) {
+    const r = await fetch(path, { method, body, headers: headers || {}, credentials: "same-origin", cache: "no-store" });
+    return r.text();
+  }
+  function parseXml(text) {
+    const res = { status: "", errType: "", errParam: "", objs: {} };
+    const doc = new DOMParser().parseFromString(text, "text/xml");
+    const root = doc.documentElement;
+    if (!root || doc.getElementsByTagName("parsererror").length) { res.status = "BAD_RESPONSE"; res.raw = text.slice(0, 300); return res; }
+    for (const child of root.children) {
+      const tag = child.tagName;
+      if (tag === "IF_ERRORSTR") res.status = child.textContent.trim();
+      else if (tag === "IF_ERRORTYPE") res.errType = child.textContent.trim();
+      else if (tag === "IF_ERRORPARAM") res.errParam = child.textContent.trim();
+      else if (tag.startsWith("IF_")) continue;
+      else {
+        const items = [];
+        for (const inst of child.children) {
+          if (inst.tagName !== "Instance") continue;
+          const o = {}; let key = null;
+          for (const e of inst.children) {
+            if (e.tagName === "ParaName") key = e.textContent;
+            else if (e.tagName === "ParaValue" && key !== null) { o[key] = e.textContent; key = null; }
+          }
+          items.push(o);
+        }
+        res.objs[tag] = items;
+      }
+    }
+    return res;
+  }
+  async function loadPage(page) {
+    if (!NAME_RE.test(page)) throw new RouterErr("bad page name");
+    const html = await req("GET", `/getpage.lua?pid=123&nextpage=${page}_t.lp&Menu3Location=0&_=${Date.now()}`, undefined, XHR);
+    const m = html.match(TMP_RE);
+    if (!m || html.includes("Frm_Username")) { loggedIn = false; throw new Lost(); }
+    return [dec(m[1]), html];
+  }
+  function splitName(name) {
+    const i = name.indexOf("?");
+    const base = i < 0 ? name : name.slice(0, i), query = i < 0 ? "" : name.slice(i + 1);
+    if (!NAME_RE.test(base) || !QUERY_RE.test(query)) throw new RouterErr("bad lua name");
+    return [base, query];
+  }
+  async function getLua(name) {
+    const [base, query] = splitName(name);
+    const text = await req("GET", `/common_page/${base}_lua.lua?${query ? query + "&" : ""}_=${Date.now()}`, undefined, XHR);
+    const res = parseXml(text);
+    if (res.status === "SessionTimeout") throw new Lost();
+    return res;
+  }
+  const read = (page, names) => locked(async () => {
+    const [, html] = await loadPage(page);
+    if (!names || !names.length) {
+      names = [];
+      for (const m of html.matchAll(/common_page\/(\w+?)_lua\.lua(\?[\w=&\-]*)?/g)) {
+        const pairs = (m[2] || "").replace(/^\?/, "").split("&").filter((p) => /^\w+=[\w\-]+$/.test(p));
+        const n = m[1] + (pairs.length ? "?" + pairs.join("&") : "");
+        if (!names.includes(n) && !SKIP_LUAS.test(m[1])) names.push(n);
+      }
+    }
+    const out = {};
+    for (const n of names) {
+      try { out[n] = await getLua(n); }
+      catch (e) { if (e instanceof Lost) throw e; out[n] = { status: "ERROR", error: e.message, objs: {} }; }
+    }
+    return out;
+  });
+  const write = (page, name, action, fields) => locked(async () => {
+    if (!ACTIONS.includes(action)) throw new RouterErr("bad action");
+    const [base, query] = splitName(name);
+    const [token] = await loadPage(page);
+    const parts = ["IF_ACTION=" + action];
+    for (const [k, v] of fields) {
+      if (!/^[A-Za-z0-9_:\-]{1,80}$/.test(String(k))) throw new RouterErr("bad field name: " + k);
+      parts.push(k + "=" + encodeURIComponent(v == null ? "" : String(v)));
+    }
+    parts.push("_sessionTOKEN=" + token);
+    const body = parts.join("&");
+    let text;
+    try {
+      text = await req("POST", `/common_page/${base}_lua.lua` + (query ? "?" + query : ""), body,
+        Object.assign({ "Content-Type": FORM + "; charset=UTF-8", Check: sha256hex(body) }, XHR));
+    } catch (e) {
+      if (action === "Restart" || action === "Reset") { loggedIn = false; return { status: "SUCC", note: "rebooting", objs: {} }; }
+      throw e;
+    }
+    const res = parseXml(text);
+    if (res.status === "SessionTimeout") throw new Lost();
+    if (action === "Restart" || action === "Reset") loggedIn = false;
+    return res;
+  });
+  const login = (u, pw) => locked(async () => {
+    loggedIn = false;
+    let html = await req("GET", "/");
+    const m = html.match(/addParameter\("_sessionTOKEN",\s*"([^"]+)"\)/);
+    if (!m && !html.includes("Frm_Username")) {
+      // this browser may already be signed in to the router page
+      try { await loadPage("ManagDiag_LoginTimeout"); loggedIn = true; user = u; return; } catch (e) { /* not signed in */ }
+      throw new RouterErr("صفحة دخول الراوتر ده مختلفة عن اللي اللوحة تعرفها. ابعت صورة ضهر الراوتر عشان نضيف الموديل ده.");
+    }
+    const xml = await req("GET", "/function_module/login_module/login_page/logintoken_lua.lua", undefined, XHR);
+    const d = new DOMParser().parseFromString(xml, "text/xml");
+    const rnd = (d.getElementsByTagName("parsererror").length ? xml.replace(/<[^>]+>/g, "") : d.documentElement.textContent).trim();
+    const f = new URLSearchParams([["Username", u], ["Password", sha256hex(pw + rnd)], ["action", "login"]]);
+    if (m) f.append("_sessionTOKEN", m[1]);
+    await req("POST", "/", f.toString(), { "Content-Type": FORM });
+    html = await req("GET", "/");
+    if (html.includes("Frm_Username")) {
+      const err = html.match(/var login_err_msg = "([^"]*)"/);
+      const lock = html.match(/DiaplayLockTime = "(\d+)"/);
+      let msg = (err && err[1]) || "اسم المستخدم أو كلمة السر غلط";
+      if (lock && +lock[1] > 0) msg += ` (الراوتر قافل الدخول لمدة ${lock[1]} ثانية)`;
+      throw new RouterErr(msg);
+    }
+    loggedIn = true; user = u;
+  });
+  const logout = () => locked(async () => {
+    try {
+      const html = await req("GET", "/");
+      const m = html.match(TMP_RE);
+      if (m && !html.includes("Frm_Username")) {
+        const tok = encodeURIComponent(dec(m[1]));
+        await req("GET", `/common_page/template_token_check.lua?sessToken=${tok}`);
+        await req("POST", "/", `IF_LogOff=1&sess_token=${tok}`, { "Content-Type": FORM });
+      }
+    } finally { loggedIn = false; }
+  });
+  const check = () => locked(async () => {
+    try { await loadPage("ManagDiag_LoginTimeout"); loggedIn = true; } catch (e) { loggedIn = false; }
+    return loggedIn;
+  });
+  // keep the router session alive while the panel is open
+  setInterval(() => { if (loggedIn) locked(() => loadPage("ManagDiag_LoginTimeout").catch(() => { loggedIn = false; })); }, 45000);
+
+  async function handle(path, b) {
+    try {
+      if (path === "status") {
+        const ok = await check();
+        return [200, { loggedIn: ok, user: ok ? user : "", router: location.host, links: {}, version: "direct" }];
+      }
+      if (path === "login") {
+        const u = String(b.username || "").trim(), pw = String(b.password || "");
+        if (!u || !pw) return [400, { error: "اكتب اسم المستخدم وكلمة السر" }];
+        await login(u, pw);
+        return [200, { ok: true, user: u, token: "" }];
+      }
+      if (!loggedIn) return [401, { error: "login" }];
+      if (path === "logout") { await logout(); return [200, { ok: true }]; }
+      if (path === "read") return [200, { luas: await read(String(b.page || ""), b.luas ? b.luas.map(String) : null) }];
+      if (path === "write") {
+        const res = await write(String(b.page || ""), String(b.lua || ""), String(b.action || "Apply"),
+          (b.fields || []).map(([k, v]) => [String(k), v == null ? "" : String(v)]));
+        if (res.status !== "SUCC") return [200, { ok: false, error: res.status || "فشل", errParam: res.errParam || "", result: res }];
+        return [200, { ok: true, result: res }];
+      }
+      return [404, { error: "not found" }];
+    } catch (e) {
+      if (e instanceof Lost) { loggedIn = false; return [401, { error: "login", message: "انتهت جلسة الراوتر، سجل دخول تاني" }]; }
+      if (e instanceof RouterErr) return [400, { error: e.message }];
+      return [502, { error: "مش قادر أوصل للراوتر: " + (e.message || e) }];
+    }
+  }
+  return {
+    async fetch(path, body) {
+      const [st, j] = await handle(path, body || {});
+      return new Response(JSON.stringify(j), { status: st, headers: { "Content-Type": "application/json" } });
+    },
+  };
+})();
+
 function apiFetch(path, body) {
+  if (DIRECT) return Direct.fetch(path, body);
   const headers = { "Content-Type": "application/json" };
   if (TOKEN) headers["X-Panel-Token"] = TOKEN;
   return fetch(API + "/api/" + path, { method: "POST", headers, body: JSON.stringify(body || {}) });
@@ -1069,6 +1298,7 @@ $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") { /*
 window.addEventListener("hashchange", () => { if (!$("#app").classList.contains("hidden")) route(); });
 
 if (HOSTED && !VIA_PHONE_LINK) $("#hostedHint").classList.remove("hidden");
+if (DIRECT) { $("#routerBox").classList.add("hidden"); $("#lRouter").value = location.host; document.title = "لوحة الراوتر"; }
 (async () => {
   // Chrome may be waiting for "Allow access to local network" - say so instead of a blank page
   const waitTimer = HOSTED && !VIA_PHONE_LINK ? setTimeout(() => showLogin("كروم بيسألك فوق جنب العنوان إذا كنت تسمح للموقع يوصل للأجهزة على شبكتك. اختار Allow."), 1500) : null;
@@ -1077,11 +1307,12 @@ if (HOSTED && !VIA_PHONE_LINK) $("#hostedHint").classList.remove("hidden");
     clearTimeout(waitTimer);
     const j = await r.json();
     if (!j.loggedIn) setToken("");
-    $("#verHint").textContent = "نسخة البرنامج على الكمبيوتر: " + (j.version || "قديمة (قبل 1.4)");
+    $("#verHint").textContent = DIRECT ? "شغالة من جوه صفحة الراوتر، من غير أي برنامج" : "نسخة البرنامج على الكمبيوتر: " + (j.version || "قديمة (قبل 1.4)");
     if (j.router) {
       $("#routerPill").textContent = "الراوتر " + j.router;
       $("#lRouter").value = j.router; $("#routerShow").textContent = j.router;
     }
     if (j.loggedIn) showApp(); else showLogin();
   } catch { clearTimeout(waitTimer); showNoHelper(); }
+})();
 })();
