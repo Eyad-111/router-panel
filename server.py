@@ -303,7 +303,9 @@ class Router:
             self.logged_in = False
             st, html, hdrs = self._req("GET", "/")
             m = re.search(r'addParameter\("_sessionTOKEN",\s*"([^"]+)"\)', html)
-            if not m:
+            # H188A puts a login token in the page; older ZTE (e.g. H168N V3.5) logs in without one.
+            login_token = m.group(1) if m else None
+            if not m and "Frm_Username" not in html:
                 # Unknown login page (another model or firmware): keep a copy so it can be supported later.
                 title = re.search(r"<title[^>]*>([^<]*)", html, re.I)
                 info = "mode=%s status=%s location=%s title=%s size=%d" % (
@@ -318,7 +320,6 @@ class Router:
                 raise RouterError("صفحة دخول الراوتر ده مختلفة عن اللي اللوحة تعرفها (%s). "
                                   "اتحفظت نسخة منها في ملف router_login_page.html جنب server.py، "
                                   "ابعته مع صورة ضهر الراوتر عشان نضيف الموديل ده." % info)
-            login_token = m.group(1)
             st, xml, _ = self._req("GET", "/function_module/login_module/login_page/logintoken_lua.lua",
                                    headers={"X-Requested-With": "XMLHttpRequest"})
             try:
@@ -326,9 +327,10 @@ class Router:
             except ET.ParseError:
                 rnd = re.sub(r"<[^>]+>", "", xml).strip()
             pw_hash = hashlib.sha256((password + rnd).encode("utf-8")).hexdigest()
-            body = urllib.parse.urlencode([
-                ("Username", user), ("Password", pw_hash),
-                ("action", "login"), ("_sessionTOKEN", login_token)])
+            fields = [("Username", user), ("Password", pw_hash), ("action", "login")]
+            if login_token:
+                fields.append(("_sessionTOKEN", login_token))
+            body = urllib.parse.urlencode(fields)
             self._req("POST", "/", body=body, headers={
                 "Content-Type": "application/x-www-form-urlencoded",
                 "Origin": f"{'http' if self.mode == 'http' else 'https'}://{self.host}"})
