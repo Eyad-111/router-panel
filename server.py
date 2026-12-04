@@ -30,7 +30,8 @@ from xml.etree import ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB_DIR = os.path.join(HERE, "web")
-PIN_FILE = os.path.join(HERE, "router_cert.pin")
+PIN_FILE = os.path.join(HERE, "router_certs.json")
+HOST_RE = re.compile(r"^(?:(?:\d{1,3}\.){3}\d{1,3}|[A-Za-z0-9][A-Za-z0-9.\-]{0,62})$")
 
 NAME_RE = re.compile(r"^[A-Za-z0-9_]{1,80}$")
 QUERY_RE = re.compile(r"^(\w{1,40}=[\w\-]{0,40}(&\w{1,40}=[\w\-]{0,40}){0,5})?$")
@@ -70,25 +71,30 @@ class Router:
         # and refuse to talk if it ever changes.
         self.ctx.check_hostname = False
         self.ctx.verify_mode = ssl.CERT_NONE
-        self.pin = None
-        if os.path.exists(PIN_FILE):
+
+    @staticmethod
+    def _pins():
+        try:
             with open(PIN_FILE, encoding="utf-8") as f:
-                self.pin = f.read().strip() or None
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
 
     # ---------- low level ----------
     def _conn(self):
         c = http.client.HTTPSConnection(self.host, self.port, context=self.ctx, timeout=25)
         c.connect()
         fp = hashlib.sha256(c.sock.getpeercert(binary_form=True)).hexdigest()
-        if self.pin is None:
-            self.pin = fp
+        pins = self._pins()
+        if self.host not in pins:
+            pins[self.host] = fp
             with open(PIN_FILE, "w", encoding="utf-8") as f:
-                f.write(fp)
-        elif fp != self.pin:
+                json.dump(pins, f, indent=1)
+        elif fp != pins[self.host]:
             c.close()
             raise RouterError(
-                "شهادة الراوتر اتغيرت عن أول مرة. لو انت غيرت الراوتر أو عملت له ريست، "
-                "امسح ملف router_cert.pin وشغل السيرفر تاني.")
+                "شهادة الراوتر اتغيرت عن أول مرة. لو غيرت الراوتر أو عملت له ضبط مصنع، "
+                "امسح ملف router_certs.json اللي جنب server.py وجرب تاني.")
         return c
 
     def _req(self, method, path, body=None, headers=None):
@@ -308,6 +314,24 @@ SESS_LOCK = threading.Lock()
 
 
 STATE_FILE = os.path.join(HERE, ".session.json")
+HOST_FILE = os.path.join(HERE, ".router_host")
+
+
+def remember_host(host):
+    try:
+        with open(HOST_FILE, "w", encoding="utf-8") as f:
+            f.write(host)
+    except OSError:
+        pass
+
+
+def remembered_host():
+    try:
+        with open(HOST_FILE, encoding="utf-8") as f:
+            h = f.read().strip()
+            return h if HOST_RE.match(h) else None
+    except OSError:
+        return None
 
 
 def save_state():
@@ -315,7 +339,7 @@ def save_state():
     try:
         if ROUTER.logged_in:
             with SESS_LOCK:
-                data = {"cookies": ROUTER.cookies, "user": ROUTER.user, "sids": list(SESSIONS)}
+                data = {"host": ROUTER.host, "cookies": ROUTER.cookies, "user": ROUTER.user, "sids": list(SESSIONS)}
             with open(STATE_FILE, "w", encoding="utf-8") as f:
                 json.dump(data, f)
         elif os.path.exists(STATE_FILE):
@@ -329,6 +353,8 @@ def load_state():
         with open(STATE_FILE, encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, ValueError):
+        return
+    if data.get("host", ROUTER.host) != ROUTER.host:
         return
     ROUTER.cookies = data.get("cookies") or {}
     ROUTER.user = data.get("user") or ""
@@ -426,6 +452,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     # ---------- API ----------
     def do_POST(self):
+        global ROUTER
         path = urllib.parse.urlparse(self.path).path
         try:
             body = self._body()
@@ -434,20 +461,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 port = self.server.server_address[1]
                 links = {}
                 if ok and self.server.server_address[0] != "127.0.0.1":
-                    lan, ts = local_ip(ROUTER.host), tailscale_ip()
+                    lan = local_ip(ROUTER.host)
                     if lan:
                         links["lan"] = f"http://{lan}:{port}"
-                    if ts:
-                        links["tailscale"] = f"http://{ts}:{port}"
                 return self._json(200, {"loggedIn": ok, "user": ROUTER.user if ok else "",
                                         "router": ROUTER.host, "links": links})
 
             if path == "/api/login":
                 user = str(body.get("username") or "").strip()
                 pw = str(body.get("password") or "")
+                host = str(body.get("router") or ROUTER.host).strip()
+                host = re.sub(r"^https?://", "", host).strip("/")
                 if not user or not pw:
                     return self._json(400, {"error": "اكتب اسم المستخدم وكلمة السر"})
-                ROUTER.login(user, pw)
+                if not HOST_RE.match(host):
+                    return self._json(400, {"error": "عنوان الراوتر مكتوب غلط"})
+                if host != ROUTER.host:
+                    new = Router(host)
+                    new.login(user, pw)  # raises on failure; the current router stays as it was
+                    ROUTER.logout()
+                    ROUTER = new
+                    remember_host(host)
+                else:
+                    ROUTER.login(user, pw)
                 sid = secrets.token_urlsafe(24)
                 with SESS_LOCK:
                     SESSIONS.clear()
@@ -516,32 +552,10 @@ def local_ip(router_host):
         return None
 
 
-def tailscale_ip():
-    """Tailscale gives every device an address in 100.64.0.0/10."""
-    ips = set()
-    try:
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ips.add(info[4][0])
-    except OSError:
-        pass
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("100.100.100.100", 80))   # Tailscale's own resolver address
-        ips.add(s.getsockname()[0])
-        s.close()
-    except OSError:
-        pass
-    for ip in ips:
-        a, b = (int(x) for x in ip.split(".")[:2])
-        if a == 100 and 64 <= b <= 127:
-            return ip
-    return None
-
-
 def main():
     global ROUTER
     ap = argparse.ArgumentParser(description="Easy Router Panel")
-    ap.add_argument("--router", default=os.environ.get("ROUTER_HOST", "192.168.1.1"), help="router address")
+    ap.add_argument("--router", default=os.environ.get("ROUTER_HOST"), help="router address (default: last used, or 192.168.1.1)")
     ap.add_argument("--port", type=int, default=int(os.environ.get("PANEL_PORT", "8080")))
     ap.add_argument("--local-only", action="store_true", help="only this PC can open the panel")
     ap.add_argument("--no-browser", action="store_true")
@@ -550,6 +564,7 @@ def main():
 
     global DEBUG
     DEBUG = a.debug
+    a.router = a.router or remembered_host() or "192.168.1.1"
     ROUTER = Router(a.router)
     bind = "127.0.0.1" if a.local_only else "0.0.0.0"
     srv = http.server.ThreadingHTTPServer((bind, a.port), Handler)
@@ -569,12 +584,7 @@ def main():
     print(f"  On this PC:   {url}")
     ip = local_ip(a.router)
     if ip and not a.local_only:
-        print(f"  Phone at home (same Wi-Fi):  http://{ip}:{a.port}")
-        ts = tailscale_ip()
-        if ts:
-            print(f"  Phone ANYWHERE (Tailscale):  http://{ts}:{a.port}")
-        else:
-            print("  Phone anywhere: install Tailscale (see README)")
+        print(f"  From phone (same Wi-Fi):  http://{ip}:{a.port}")
     print("  Close this window to stop  |  اقفل الشباك عشان توقفها")
     print("=" * 52)
     if not a.no_browser:
