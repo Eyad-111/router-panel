@@ -46,6 +46,29 @@ function toast(msg, kind = "") {
 
 function spinner() { return h("div", { class: "spinner" }); }
 
+const ICONS = {
+  globe: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>',
+  devices: '<svg viewBox="0 0 24 24"><rect x="2" y="4" width="14" height="10" rx="2"/><path d="M6 18h6"/><rect x="17" y="8" width="5" height="12" rx="1.5"/></svg>',
+  block: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/></svg>',
+  wifi: '<svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>',
+  eye: '<svg viewBox="0 0 24 24" style="width:18px;height:18px"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+};
+
+// numbers on the home cards count up from 0 when the page opens
+function countUp(el) {
+  const end = Number(el.textContent);
+  if (!Number.isFinite(end) || end <= 0 || matchMedia("(prefers-reduced-motion: reduce)").matches) return el;
+  const t0 = performance.now(), dur = 700;
+  el.textContent = "0";
+  const step = (t) => {
+    const p = Math.min(1, (t - t0) / dur);
+    el.textContent = String(Math.round(end * (1 - Math.pow(1 - p, 3))));
+    if (p < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+  return el;
+}
+
 function modal(build) {
   return new Promise((resolve) => {
     const card = $("#modalCard");
@@ -103,7 +126,7 @@ function switchEl(checked, onchange, label) {
 
 function pwInput(value, attrs = {}) {
   const inp = h("input", Object.assign({ type: "password", value: value ?? "", autocomplete: "off", class: "ltr-in" }, attrs));
-  const eye = h("button", { type: "button", class: "eye", onclick: () => { inp.type = inp.type === "password" ? "text" : "password"; } }, "👁");
+  const eye = h("button", { type: "button", class: "eye", "aria-label": "إظهار", html: ICONS.eye, onclick: () => { inp.type = inp.type === "password" ? "text" : "password"; } });
   const wrap = h("div", { class: "pw" }, inp, eye);
   wrap.input = inp;
   return wrap;
@@ -655,20 +678,23 @@ VIEWS.home = async (main) => {
   const mbps = (k) => (k ? (Number(k) / 1000).toFixed(1) : "—");
   const ssidOn = net.ssids.filter((s) => s.Enable === "1");
 
+  const hr = new Date().getHours();
+  const hello = hr < 12 ? "صباح الخير" : hr < 18 ? "أهلاً بيك" : "مساء الخير";
+  const statCard = (c, icon, ...kids) => h("div", { class: "card stat " + c }, h("span", { class: "stat-ico", html: icon }), ...kids);
   main.replaceChildren(
-    pageHead("أهلاً 👋", "ملخص الراوتر في لمحة"),
+    pageHead(hello + " 👋", "ملخص الراوتر في لمحة"),
     h("div", { class: "grid cols-4" },
-      h("div", { class: "card stat" }, h("span", { class: "label" }, "الإنترنت"),
+      statCard("c1", ICONS.globe, h("span", { class: "label" }, "الإنترنت"),
         h("span", { class: "value row" }, h("span", { class: "dot " + (up ? "ok" : "bad") }), up ? "متصل" : "مش متصل"),
         h("span", { class: "sub" }, `تحميل ${mbps(line.Downstream_current_rate)} / رفع ${mbps(line.Upstream_current_rate)} ميجا`),
         wan && wan.IPAddress ? h("span", { class: "sub" }, "IP خارجي: ", h("span", { class: "mono" }, wan.IPAddress)) : null),
-      h("div", { class: "card stat" }, h("span", { class: "label" }, "أجهزة متصلة دلوقتي"),
-        h("span", { class: "value" }, online.length),
+      statCard("c2", ICONS.devices, h("span", { class: "label" }, "أجهزة متصلة دلوقتي"),
+        countUp(h("span", { class: "value" }, online.length)),
         h("span", { class: "sub" }, `${online.filter((d) => d.wifi).length} واي فاي · ${online.filter((d) => !d.wifi).length} كابل`)),
-      h("div", { class: "card stat" }, h("span", { class: "label" }, "أجهزة محظورة"),
-        h("span", { class: "value" }, net.list.filter((d) => d.blocked || d.kicked).length),
+      statCard("c3", ICONS.block, h("span", { class: "label" }, "أجهزة محظورة"),
+        countUp(h("span", { class: "value" }, net.list.filter((d) => d.blocked || d.kicked).length)),
         h("span", { class: "sub" }, `${net.list.filter((d) => d.scheduled).length} عليهم مواعيد`)),
-      h("div", { class: "card stat" }, h("span", { class: "label" }, "شبكات الواي فاي"),
+      statCard("c4", ICONS.wifi, h("span", { class: "label" }, "شبكات الواي فاي"),
         h("span", { class: "value", style: "font-size:18px" }, [...new Set(ssidOn.map((s) => s.ESSID))].join(" · ") || "مقفولة"),
         h("span", { class: "sub" }, `${ssidOn.length} شغالة`))
     ),
@@ -678,7 +704,7 @@ VIEWS.home = async (main) => {
         online.length ? h("div", { class: "devices" }, online.slice(0, 6).map((d) => miniDevice(d))) : h("div", { class: "empty" }, "مفيش أجهزة متصلة")),
       h("div", { class: "card" },
         h("h3", null, "اختصارات"),
-        h("div", { class: "grid", style: "gap:10px" },
+        h("div", { class: "quick-links" },
           h("a", { class: "btn", href: "#devices" }, "🚫 احظر جهاز"),
           h("a", { class: "btn", href: "#wifi" }, "🔑 غيّر باسورد الواي فاي"),
           h("a", { class: "btn", href: "#schedule" }, "⏰ مواعيد النت للأطفال"),
