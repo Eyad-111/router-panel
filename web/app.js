@@ -114,15 +114,30 @@ async function busy(btn, fn) {
 }
 
 /* ================= API ================= */
+// The page is either served by server.py itself (http://localhost:8080 or the PC's LAN address),
+// or opened from GitHub Pages (https). From GitHub it talks to server.py on this PC.
+const HOSTED = location.protocol === "https:";
+const API = HOSTED ? (localStorage.getItem("rpHelper") || "http://localhost:8080") : "";
+let TOKEN = HOSTED ? (localStorage.getItem("rpToken") || "") : "";
+function setToken(t) { if (!HOSTED) return; TOKEN = t || ""; if (TOKEN) localStorage.setItem("rpToken", TOKEN); else localStorage.removeItem("rpToken"); }
+const NO_HELPER = HOSTED
+  ? "البرنامج الصغير مش شغال على الكمبيوتر ده. دبل كليك على install.bat مرة واحدة (أو start.bat). ولو كروم سألك تسمح بالوصول للشبكة، اختار Allow."
+  : "السيرفر المحلي مش شغال. شغّل start.bat تاني.";
+function apiFetch(path, body) {
+  const headers = { "Content-Type": "application/json" };
+  if (TOKEN) headers["X-Panel-Token"] = TOKEN;
+  return fetch(API + "/api/" + path, { method: "POST", headers, body: JSON.stringify(body || {}) });
+}
+
 async function call(path, body) {
   let r;
   try {
-    r = await fetch("/api/" + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+    r = await apiFetch(path, body);
   } catch (e) {
-    throw new Error("السيرفر المحلي مش شغال. شغّل start.bat تاني.");
+    throw new Error(NO_HELPER);
   }
   const j = await r.json().catch(() => ({ error: "رد غير مفهوم من السيرفر" }));
-  if (r.status === 401) { showLogin(j.message || ""); throw new Error("login"); }
+  if (r.status === 401) { setToken(""); showLogin(j.message || ""); throw new Error("login"); }
   if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
   return j;
 }
@@ -872,7 +887,7 @@ VIEWS.system = async (main) => {
     h("code", null, url), h("button", { class: "btn small", onclick: () => { navigator.clipboard && navigator.clipboard.writeText(url).then(() => toast("اتنسخ", "ok")); } }, "نسخ")),
     note ? h("div", { class: "hint" }, note) : null);
   const phoneCard = links.lan ? h("div", { class: "card" }, h("h3", null, "📲 افتح اللوحة من الموبايل"),
-    linkRow("وانت على واي فاي البيت افتح:", links.lan, "الكمبيوتر لازم يكون شغال و start.bat مفتوح.")) : null;
+    linkRow("وانت على واي فاي البيت افتح:", links.lan, "الكمبيوتر لازم يكون شغال والبرنامج الصغير شغال عليه. ضيف اللينك ده على الشاشة الرئيسية للموبايل.")) : null;
 
   main.replaceChildren(
     pageHead("الصيانة والأمان"),
@@ -1002,14 +1017,18 @@ $("#loginForm").addEventListener("submit", async (e) => {
   err.classList.add("hidden");
   btn.disabled = true; btn.textContent = "جاري الدخول…";
   try {
-    const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: $("#lUser").value, password: $("#lPass").value, router: $("#lRouter").value.trim() }) });
+    let r;
+    try {
+      r = await apiFetch("login", { username: $("#lUser").value, password: $("#lPass").value, router: $("#lRouter").value.trim() });
+    } catch { throw new Error(NO_HELPER); }
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.ok) throw new Error(j.error || "مقدرتش أدخل");
+    setToken(j.token);
     $("#lPass").value = "";
     $("#routerPill").textContent = "الراوتر " + $("#lRouter").value.trim();
     showApp();
   } catch (ex) {
-    err.textContent = /fetch/i.test(ex.message) ? "السيرفر المحلي مش شغال. شغّل start.bat." : ex.message;
+    err.textContent = ex.message;
     err.classList.remove("hidden");
   } finally { btn.disabled = false; btn.textContent = "دخول"; }
 });
@@ -1019,18 +1038,20 @@ $$(".side a").forEach((a) => a.addEventListener("click", () => { location.hash =
 $("#menuBtn").addEventListener("click", () => { $("#side").classList.toggle("open"); $("#scrim").classList.toggle("open"); });
 $("#scrim").addEventListener("click", () => { $("#side").classList.remove("open"); $("#scrim").classList.remove("open"); });
 $("#refreshBtn").addEventListener("click", route);
-$("#logoutBtn").addEventListener("click", async () => { try { await call("logout"); } catch {} showLogin("خرجت. الراوتر بقى فاضي تقدر تدخله من أي مكان."); });
+$("#logoutBtn").addEventListener("click", async () => { try { await call("logout"); } catch {} setToken(""); showLogin("خرجت. الراوتر بقى فاضي تقدر تدخله من أي مكان."); });
 $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") { /* keep modal: explicit buttons only */ } });
 window.addEventListener("hashchange", () => { if (!$("#app").classList.contains("hidden")) route(); });
 
+if (HOSTED) $("#hostedHint").classList.remove("hidden");
 (async () => {
   try {
-    const r = await fetch("/api/status", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    const r = await apiFetch("status", {});
     const j = await r.json();
+    if (!j.loggedIn) setToken("");
     if (j.router) {
       $("#routerPill").textContent = "الراوتر " + j.router;
       $("#lRouter").value = j.router; $("#routerShow").textContent = j.router;
     }
     if (j.loggedIn) showApp(); else showLogin();
-  } catch { showLogin("السيرفر المحلي مش شغال. شغّل start.bat."); }
+  } catch { showLogin(NO_HELPER); }
 })();
