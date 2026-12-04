@@ -32,7 +32,7 @@ import warnings
 import webbrowser
 from xml.etree import ElementTree as ET
 
-VERSION = "1.5"   # shown on the login page; bump on every change
+VERSION = "1.6"   # shown on the login page; bump on every change
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB_DIR = os.path.join(HERE, "web")
 PIN_FILE = os.path.join(HERE, "router_certs.json")

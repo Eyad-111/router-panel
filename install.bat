@@ -22,14 +22,14 @@ echo.
 echo  Done. The panel now runs in the background and starts with Windows.
 echo  خلاص. اللوحة شغالة في الخلفية وهتشتغل لوحدها مع الكمبيوتر.
 echo.
-echo  Open:  https://eyad-111.github.io/router-panel/
+echo  Open:  https://eyad-111.github.io/router-panel/web/
 echo     or: http://localhost:8080
 echo.
 echo  Keep this folder where it is. To remove: uninstall.bat
 echo  متنقلش الفولدر ده من مكانه. عشان تشيلها: uninstall.bat
 echo.
 timeout /t 2 >nul
-start "" "https://eyad-111.github.io/router-panel/"
+start "" "https://eyad-111.github.io/router-panel/web/"
 pause
 exit /b 0
 
