@@ -14,7 +14,8 @@ set "RP_PYW=%PYW%"
 set "RP_DIR=%CD%"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$s = (New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Startup') + '\Router Panel.lnk'); $s.TargetPath = $env:RP_PYW; $s.Arguments = 'server.py --no-browser --bg'; $s.WorkingDirectory = $env:RP_DIR; $s.WindowStyle = 7; $s.Save()"
 
-rem Start it now, hidden
+rem Stop an older background copy (after an update), then start it now, hidden
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'python*' -and $_.CommandLine -like '*server.py --no-browser --bg*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; Start-Sleep -Milliseconds 800"
 start "" "%PYW%" server.py --no-browser --bg
 
 echo.

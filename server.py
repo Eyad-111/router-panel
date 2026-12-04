@@ -61,19 +61,42 @@ class SessionLost(RouterError):
     pass
 
 
+def tls_context(legacy=False):
+    # The router ships a self-signed certificate. Instead of trusting
+    # anything, we remember its fingerprint the first time (like SSH)
+    # and refuse to talk if it ever changes (see Router._conn).
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    if legacy:
+        # older router firmware only speaks TLS 1.0/1.1 with old ciphers
+        try:
+            ctx.minimum_version = ssl.TLSVersion.TLSv1
+        except (ValueError, AttributeError):
+            pass
+        try:
+            ctx.set_ciphers("ALL:@SECLEVEL=0")
+        except ssl.SSLError:
+            pass
+        ctx.options |= getattr(ssl, "OP_LEGACY_SERVER_CONNECT", 0x4)
+    return ctx
+
+
+# connection errors that mean "try the next way of talking to the router"
+HANDSHAKE_ERRORS = (ssl.SSLError, ConnectionResetError, ConnectionAbortedError, ConnectionRefusedError)
+
+
 class Router:
-    def __init__(self, host, port=443):
-        self.host, self.port = host, port
+    MODES = ("https", "https-legacy", "http")
+
+    def __init__(self, host):
+        self.host = host
         self.cookies = {}
         self.lock = threading.RLock()
         self.logged_in = False
         self.user = ""
-        self.ctx = ssl.create_default_context()
-        # The router ships a self-signed certificate. Instead of trusting
-        # anything, we remember its fingerprint the first time (like SSH)
-        # and refuse to talk if it ever changes.
-        self.ctx.check_hostname = False
-        self.ctx.verify_mode = ssl.CERT_NONE
+        self.mode = None            # found on the first connection
+        self.ctx = {"https": tls_context(), "https-legacy": tls_context(legacy=True)}
 
     @staticmethod
     def _pins():
@@ -84,9 +107,33 @@ class Router:
             return {}
 
     # ---------- low level ----------
-    def _conn(self):
-        c = http.client.HTTPSConnection(self.host, self.port, context=self.ctx, timeout=25)
+    def _open(self, mode):
+        if mode == "http":
+            c = http.client.HTTPConnection(self.host, 80, timeout=25)
+        else:
+            c = http.client.HTTPSConnection(self.host, 443, context=self.ctx[mode], timeout=25)
         c.connect()
+        return c
+
+    def _conn(self):
+        if self.mode:
+            c = self._open(self.mode)
+        else:
+            # Newer routers: modern HTTPS. Older firmware: old TLS, or plain HTTP only.
+            # Plain HTTP is never used for a router we already reached over HTTPS.
+            modes = self.MODES if self.host not in self._pins() else self.MODES[:2]
+            last = None
+            for mode in modes:
+                try:
+                    c = self._open(mode)
+                    self.mode = mode
+                    break
+                except HANDSHAKE_ERRORS as e:
+                    last = e
+            else:
+                raise last
+        if self.mode == "http":
+            return c
         fp = hashlib.sha256(c.sock.getpeercert(binary_form=True)).hexdigest()
         pins = self._pins()
         if self.host not in pins:
@@ -104,7 +151,7 @@ class Router:
         h = {
             "User-Agent": "Mozilla/5.0 (RouterPanel)",
             "Accept": "*/*",
-            "Referer": f"https://{self.host}/",
+            "Referer": f"{'http' if self.mode == 'http' else 'https'}://{self.host}/",
         }
         if self.cookies:
             h["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
@@ -257,7 +304,8 @@ class Router:
             st, html, _ = self._req("GET", "/")
             m = re.search(r'addParameter\("_sessionTOKEN",\s*"([^"]+)"\)', html)
             if not m:
-                raise RouterError("مش لاقي صفحة الدخول بتاعة الراوتر")
+                raise RouterError("مش لاقي صفحة الدخول بتاعة الراوتر. اتأكد من عنوان الراوتر، "
+                                  "ولو الراوتر مش ZTE ZXHN H188A ممكن اللوحة متشتغلش عليه.")
             login_token = m.group(1)
             st, xml, _ = self._req("GET", "/function_module/login_module/login_page/logintoken_lua.lua",
                                    headers={"X-Requested-With": "XMLHttpRequest"})
@@ -271,7 +319,7 @@ class Router:
                 ("action", "login"), ("_sessionTOKEN", login_token)])
             self._req("POST", "/", body=body, headers={
                 "Content-Type": "application/x-www-form-urlencoded",
-                "Origin": f"https://{self.host}"})
+                "Origin": f"{'http' if self.mode == 'http' else 'https'}://{self.host}"})
             st, html, _ = self._req("GET", "/")
             if "Frm_Username" in html:
                 err = re.search(r'var login_err_msg = "([^"]*)"', html)
