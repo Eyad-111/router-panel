@@ -30,6 +30,15 @@
         <button type="button" class="eye" data-eye="lPass" aria-label="إظهار">👁</button>
       </div>
     </label>
+    <details class="obj" id="routerBox">
+      <summary>عنوان الراوتر: <span class="mono" id="routerShow">192.168.1.1</span></summary>
+      <div class="body">
+        <label>عنوان الراوتر
+          <input id="lRouter" class="ltr-in" value="192.168.1.1" placeholder="192.168.1.1" autocomplete="off">
+        </label>
+        <p class="hint" style="margin-top:6px">ده العنوان اللي بتفتح بيه صفحة الراوتر. مكتوب على ضهر الراوتر جنب كلمة URL.</p>
+      </div>
+    </details>
     <div id="loginErr" class="err hidden"></div>
     <button class="btn primary big" id="loginBtn" type="submit">دخول</button>
     <p class="hint">لو الدخول اترفض وانت متأكد من الباسورد، اقفل صفحة الراوتر الأصلية لو فاتحها في مكان تاني وجرب تاني.</p>

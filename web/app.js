@@ -871,10 +871,8 @@ VIEWS.system = async (main) => {
   const linkRow = (title, url, note) => h("div", { style: "margin-bottom:10px" }, h("b", null, title), h("div", { class: "row" },
     h("code", null, url), h("button", { class: "btn small", onclick: () => { navigator.clipboard && navigator.clipboard.writeText(url).then(() => toast("اتنسخ", "ok")); } }, "نسخ")),
     note ? h("div", { class: "hint" }, note) : null);
-  const phoneCard = h("div", { class: "card" }, h("h3", null, "📲 افتح اللوحة من الموبايل"),
-    links.lan ? linkRow("في البيت (على نفس الواي فاي)", links.lan) : null,
-    links.tailscale ? linkRow("من أي مكان (Tailscale)", links.tailscale, "لازم تطبيق Tailscale يبقى شغال على الموبايل ومسجل بنفس الحساب.")
-      : h("p", { class: "muted", style: "margin:0" }, "عشان تفتحها من برا البيت: سطّب تطبيق Tailscale على الكمبيوتر ده وعلى الموبايل، وسجل بنفس الحساب على الاتنين، وبعدين شغّل start.bat تاني. هيظهر هنا لينك تفتحه من أي حتة."));
+  const phoneCard = links.lan ? h("div", { class: "card" }, h("h3", null, "📲 افتح اللوحة من الموبايل"),
+    linkRow("وانت على واي فاي البيت افتح:", links.lan, "الكمبيوتر لازم يكون شغال و start.bat مفتوح.")) : null;
 
   main.replaceChildren(
     pageHead("الصيانة والأمان"),
@@ -1004,16 +1002,18 @@ $("#loginForm").addEventListener("submit", async (e) => {
   err.classList.add("hidden");
   btn.disabled = true; btn.textContent = "جاري الدخول…";
   try {
-    const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: $("#lUser").value, password: $("#lPass").value }) });
+    const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: $("#lUser").value, password: $("#lPass").value, router: $("#lRouter").value.trim() }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.ok) throw new Error(j.error || "مقدرتش أدخل");
     $("#lPass").value = "";
+    $("#routerPill").textContent = "الراوتر " + $("#lRouter").value.trim();
     showApp();
   } catch (ex) {
     err.textContent = /fetch/i.test(ex.message) ? "السيرفر المحلي مش شغال. شغّل start.bat." : ex.message;
     err.classList.remove("hidden");
   } finally { btn.disabled = false; btn.textContent = "دخول"; }
 });
+$("#lRouter").addEventListener("input", () => { $("#routerShow").textContent = $("#lRouter").value.trim() || "192.168.1.1"; });
 $$("[data-eye]").forEach((b) => b.addEventListener("click", () => { const i = document.getElementById(b.dataset.eye); i.type = i.type === "password" ? "text" : "password"; }));
 $$(".side a").forEach((a) => a.addEventListener("click", () => { location.hash = "#" + a.dataset.view; }));
 $("#menuBtn").addEventListener("click", () => { $("#side").classList.toggle("open"); $("#scrim").classList.toggle("open"); });
@@ -1027,7 +1027,10 @@ window.addEventListener("hashchange", () => { if (!$("#app").classList.contains(
   try {
     const r = await fetch("/api/status", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
     const j = await r.json();
-    if (j.router) $("#routerPill").textContent = "الراوتر " + j.router;
+    if (j.router) {
+      $("#routerPill").textContent = "الراوتر " + j.router;
+      $("#lRouter").value = j.router; $("#routerShow").textContent = j.router;
+    }
     if (j.loggedIn) showApp(); else showLogin();
   } catch { showLogin("السيرفر المحلي مش شغال. شغّل start.bat."); }
 })();
