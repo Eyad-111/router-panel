@@ -330,7 +330,7 @@
   ["ghLink", "ghFoot"].forEach(function (id) { document.getElementById(id).href = REPO; });
   ["issuesLink", "issuesFoot"].forEach(function (id) { document.getElementById(id).href = REPO + "/issues"; });
 
-  var BM = "javascript:(function(){var s=document.createElement('script');s.src='" + SITE + "web/inject.js?'+Date.now();(document.body||document.documentElement).appendChild(s)})()";
+  var BM = "javascript:(function(){var s=document.createElement('script');s.src='" + SITE + "web/inject.js?'+Date.now();s.onerror=function(){alert('مقدرتش أحمّل اللوحة. اتأكد إن النت شغال، واقفل مانع الإعلانات لو فيه.')};(document.body||document.documentElement).appendChild(s)})()";
   var a = document.getElementById("bm");
   a.href = BM;
   a.addEventListener("click", function (e) { e.preventDefault(); alert("اسحب الزرار ده لشريط العلامات فوق، متدوسش عليه. وبعدين افتح صفحة الراوتر ودوس على العلامة من هناك."); });
