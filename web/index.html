@@ -30,6 +30,7 @@
     </aside>
 
   <form id="loginForm" class="login-card" autocomplete="on">
+    <button class="lang-btn login-lang" type="button" title="English" data-notr>EN</button>
     <div class="login-logo">
       <span class="ring"></span><span class="ring r2"></span>
       <svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>
@@ -77,6 +78,8 @@
     </div>
     <div class="top-actions">
       <span class="pill" id="routerPill">ZTE H188A</span>
+      <button class="icon-btn lang-btn" type="button" title="English" data-notr>EN</button>
+      <button class="icon-btn" id="themeBtn" type="button" title="فاتح / غامق" aria-label="فاتح / غامق">☀️</button>
       <button class="icon-btn" id="refreshBtn" title="تحديث" aria-label="تحديث"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg></button>
       <button class="btn ghost small logout" id="logoutBtn"><svg viewBox="0 0 24 24"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5M5 12h11"/></svg>خروج</button>
     </div>
@@ -87,6 +90,8 @@
     <a data-view="home"><i><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></i>الرئيسية</a>
     <a data-view="devices"><i><svg viewBox="0 0 24 24"><rect x="2" y="4" width="14" height="10" rx="2"/><path d="M6 18h6"/><rect x="17" y="8" width="5" height="12" rx="1.5"/></svg></i>الأجهزة والحظر</a>
     <a data-view="wifi"><i><svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg></i>الواي فاي</a>
+    <a data-view="speed"><i><svg viewBox="0 0 24 24"><path d="M12 14l4-4"/><path d="M3.3 17a9 9 0 1 1 17.4 0"/></svg></i>اختبار السرعة</a>
+    <a class="mobile-only" data-view="plan"><i><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg></i>الباقة والرسايل</a>
     <a class="full-only" data-view="schedule"><i><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></i>مواعيد النت</a>
     <div class="side-label full-only">الشبكة</div>
     <a class="full-only" data-view="lan"><i><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="16" y="16" width="6" height="6" rx="1"/><path d="M12 8v4M5 16v-4h14v4"/></svg></i>الشبكة و DHCP</a>

@@ -89,12 +89,12 @@ function confirmBox({ title, text, ok = "تأكيد", danger = false, typeToConf
       okBtn.disabled = true;
       input = h("input", { placeholder: typeToConfirm, oninput: () => { okBtn.disabled = input.value.trim() !== typeToConfirm; } });
     }
-    card.append(
+    card.append(...[
       h("h3", null, title),
       text ? h("p", { class: "muted", style: "margin:0 0 12px" }, text) : null,
       typeToConfirm ? h("label", null, `اكتب "${typeToConfirm}" للتأكيد`, input) : null,
-      h("div", { class: "form-actions" }, okBtn, h("button", { class: "btn ghost", onclick: () => close(false) }, "إلغاء"))
-    );
+      h("div", { class: "form-actions" }, okBtn, h("button", { class: "btn ghost", onclick: () => close(false) }, "إلغاء")),
+    ].filter(Boolean));
   });
 }
 
@@ -124,10 +124,14 @@ function switchEl(checked, onchange, label) {
   return h("label", { class: "switch" }, inp, h("span", { class: "track" }), label ? h("span", null, label) : null);
 }
 
+// strength: true adds a strength meter, and a "make a strong password" button when the field can be edited
 function pwInput(value, attrs = {}) {
-  const inp = h("input", Object.assign({ type: "password", value: value ?? "", autocomplete: "off", class: "ltr-in" }, attrs));
+  const { strength, ...rest } = attrs;
+  const inp = h("input", Object.assign({ type: "password", value: value ?? "", autocomplete: "off", class: "ltr-in" }, rest));
   const eye = h("button", { type: "button", class: "eye", "aria-label": "إظهار", html: ICONS.eye, onclick: () => { inp.type = inp.type === "password" ? "text" : "password"; } });
-  const wrap = h("div", { class: "pw" }, inp, eye);
+  const field = h("div", { class: "pw" }, inp, eye);
+  if (!strength) { field.input = inp; return field; }
+  const wrap = h("div", null, field, strengthMeter(inp, !rest.readonly));
   wrap.input = inp;
   return wrap;
 }
@@ -792,8 +796,10 @@ VIEWS.home = async (main) => {
           h("a", { class: "btn", href: "#wifi" }, "🔑 غيّر باسورد الواي فاي"),
           h("a", { class: "btn", href: "#schedule" }, "⏰ مواعيد النت للأطفال"),
           h("a", { class: "btn", href: "#ports" }, "🔀 افتح بورت"),
+          h("a", { class: "btn", href: "#speed" }, "⚡ اختبر سرعة النت"),
           h("button", { class: "btn danger-ghost", onclick: (e) => doReboot(e.currentTarget) }, "🔄 إعادة تشغيل الراوتر")))
-    )
+    ),
+    h("div", { style: "margin-top:16px" }, liveCard())
   );
 };
 
@@ -930,7 +936,7 @@ VIEWS.wifi = async (main) => {
     const psk = psks.find((p) => p._InstID.startsWith(ap._InstID + ".")) || {};
     const en = switchEl(ap.Enable === "1", null, "الشبكة شغالة");
     const name = h("input", { value: ap.ESSID, maxlength: "32" });
-    const pw = pwInput(psk.KeyPassphrase || "", { maxlength: "63" });
+    const pw = pwInput(psk.KeyPassphrase || "", { maxlength: "63", strength: true });
     const hide = switchEl(ap.ESSIDHideEnable === "1", null, "إخفاء اسم الشبكة");
     const max = h("input", { type: "number", min: "1", max: "64", value: ap.MaxUserNum });
     const open = ap.BeaconType === "None";
@@ -1598,7 +1604,10 @@ DRIVERS["huawei-ont"] = (() => {
 /* Huawei 4G/5G HiLink (B310, B311, B312, B315, B525, B535, B618, E5186, H112/H122 5G CPE): XML under /api/,
  * a rotating __RequestVerificationToken, login either sha256 ("password_type 4") or SCRAM on newer firmware.
  * Follows the open-source huawei-lte-api library; not tested on a real router yet. */
-const GB = (b) => (Number(b) / 1e9).toFixed(1);
+const GB = (b) => (Number(b) / 1073741824).toFixed(1);   // same unit as the plan tracker
+// ZTE sends SMS and USSD text as hex UTF-16 ("0645006E" ...); anything else is returned as is
+const ucs2 = (s) => (/^([0-9a-f]{4})+$/i.test(s) && s.length >= 4
+  ? s.match(/.{4}/g).map((x) => String.fromCharCode(parseInt(x, 16))).join("") : s);
 const bars = (n) => "▂▄▆█▉".slice(0, Math.max(0, Math.min(5, n))) + " " + n + "/5";
 DRIVERS["huawei-lte"] = (() => {
   const XH = { "X-Requested-With": "XMLHttpRequest" };
@@ -1758,6 +1767,39 @@ DRIVERS["huawei-lte"] = (() => {
       if (!b) return [];
       return [{ id: "b", band: "واي فاي", ssid: b.WifiSsid || "", enabled: b.WifiEnable === undefined ? true : truthy(b.WifiEnable), password: sec.WifiWpapsk || "" }].filter((w) => w.ssid);
     },
+    async rate() {
+      const t = (await get("/api/monitoring/traffic-statistics")) || {};
+      return { down: (Number(t.CurrentDownloadRate) * 8) / 1000 || 0, up: (Number(t.CurrentUploadRate) * 8) / 1000 || 0 };
+    },
+    async usage() {
+      const m = await get("/api/monitoring/month_statistics");
+      if (!m) return null;
+      const sd = (await get("/api/monitoring/start_date").catch(() => null)) || {};
+      const lim = String(sd.DataLimit || "").match(/^([\d.]+)\s*(GB|MB)$/i);
+      return {
+        used: Number(m.CurrentMonthDownload || 0) + Number(m.CurrentMonthUpload || 0),
+        startDay: Number(sd.StartDay) || 0,
+        limitGB: lim ? Number(lim[1]) / (/MB/i.test(lim[2]) ? 1024 : 1) : 0,
+      };
+    },
+    async sms() {
+      const x = await post("/api/sms/sms-list", { PageIndex: 1, ReadCount: 20, BoxType: 1, SortType: 0, Ascending: 0, UnreadPreferred: 0 });
+      if (code(x)) throw new Error("مش قادر أقرا الرسايل من الراوتر ده (كود " + code(x) + ")");
+      return list(x.data && x.data.Messages && x.data.Messages.Message).map((m) => ({
+        id: m.Index, from: m.Phone || "", text: m.Content || "", date: m.Date || "", unread: String(m.Smstat) === "0",
+      }));
+    },
+    async readSms(id) { await post("/api/sms/set-read", { Index: id }); },
+    async ussd(c) {
+      const r = await post("/api/ussd/send", { content: c, codeType: "CodeType", timeout: "" });
+      if (code(r)) throw new Error("الراوتر رفض الكود (كود " + code(r) + ")");
+      for (let i = 0; i < 20; i++) {
+        await sleep(1500);
+        const g = await rq("GET", "/api/ussd/get", undefined, XH).then((x) => parse(x.text)).catch(() => null);
+        if (g && g.name !== "error" && g.data && g.data.content) return g.data.content;   // while waiting it answers with an error code
+      }
+      throw new Error("مجاش رد من الشركة. جرب تاني بعد شوية.");
+    },
     async reboot() {
       const r = await post("/api/device/control", { Control: 1 });
       if (code(r)) throw new Error("الراوتر رفض إعادة التشغيل (كود " + code(r) + ")");
@@ -1861,6 +1903,42 @@ DRIVERS["zte-4g"] = (() => {
       if (s.m_SSID && truthy(s.m_ssid_enable)) out.push({ id: "2", band: "شبكة الضيوف", ssid: s.m_SSID, enabled: on, password: pw(s.m_WPAPSK1_encode, s.m_WPAPSK1) });
       return out.filter((x) => x.ssid);
     },
+    async rate() {
+      const s = await get("realtime_rx_thrpt,realtime_tx_thrpt");
+      return { down: (Number(s.realtime_rx_thrpt) * 8) / 1000 || 0, up: (Number(s.realtime_tx_thrpt) * 8) / 1000 || 0 };
+    },
+    async usage() {
+      await need();
+      const s = await get("monthly_rx_bytes,monthly_tx_bytes,data_volume_limit_size,data_volume_limit_unit");
+      if (s.monthly_rx_bytes === undefined && s.monthly_tx_bytes === undefined) return null;
+      const lim = String(s.data_volume_limit_size || "").match(/^(\d+)_(\d+)$/);   // e.g. "140_1024" = 140 GB
+      return {
+        used: Number(s.monthly_rx_bytes || 0) + Number(s.monthly_tx_bytes || 0), startDay: 0,
+        limitGB: lim && /data/i.test(String(s.data_volume_limit_unit || "data")) ? (Number(lim[1]) * Number(lim[2])) / 1024 : 0,
+      };
+    },
+    async sms() {
+      await need();
+      const r = await rq("GET", "/goform/goform_get_cmd_process?isTest=false&cmd=sms_data_total&page=0&data_per_page=20&mem_store=1&tags=10&order_by=order+by+id+desc&_=" + Date.now(), undefined, FORM);
+      let j = {}; try { j = JSON.parse(r.text); } catch {}
+      return (j.messages || []).map((m) => ({
+        id: m.id, from: String(m.number || ""), text: ucs2(m.content || ""), unread: String(m.tag) === "1",
+        date: (() => { const p = String(m.date || "").split(","); return p.length >= 5 ? `20${p[0]}-${p[1]}-${p[2]} ${p[3]}:${p[4]}` : ""; })(),
+      }));
+    },
+    async readSms(id) { await set("SET_MSG_READ", { msg_id: id + ";", tag: "0" }); },
+    async ussd(c) {
+      const j = await set("USSD_PROCESS", { USSD_operator: "ussd_send", USSD_send_number: c, notCallback: "true" });
+      if (!okRes(j)) throw new Error("الراوتر رفض الكود");
+      const why = { 1: "مفيش شبكة دلوقتي", 2: "الشركة قفلت الطلب", 3: "الطلب خد وقت طويل ومجاش رد", 4: "الطلب خد وقت طويل ومجاش رد", 10: "جرب تاني بعد شوية", 41: "الراوتر مش بيدعم الأكواد دي", 99: "الراوتر مش بيدعم الأكواد دي" };
+      for (let i = 0; i < 30; i++) {
+        await sleep(1000);
+        const f = String((await get("ussd_write_flag")).ussd_write_flag);
+        if (f === "16") return ucs2((await get("ussd_data_info")).ussd_data || "");
+        if (why[f]) throw new Error(why[f]);   // 15 (or anything else) = still waiting
+      }
+      throw new Error("الطلب خد وقت طويل ومجاش رد");
+    },
     async reboot() {
       const j = await set("REBOOT_DEVICE");
       if (j.result !== undefined && !okRes(j)) throw new Error("الراوتر رفض إعادة التشغيل");
@@ -1898,6 +1976,8 @@ SIMPLE.home = async (main) => {
   const st = DRV.status ? await soft(dcall(() => DRV.status())) : null;
   const devs = (await soft(dcall(() => DRV.devices()))) || [];
   const wl = DRV.wifi ? (await soft(dcall(() => DRV.wifi()))) || [] : [];
+  const usage = DRV.usage ? await soft(dcall(() => DRV.usage())) : null;
+  const plan = myPlan(usage);
   const online = devs.filter((d) => d.online !== false);
   const hr = new Date().getHours();
   const statCard = (c, icon, ...kids) => h("div", { class: "card stat " + c }, h("span", { class: "stat-ico", html: icon }), ...kids);
@@ -1930,9 +2010,17 @@ SIMPLE.home = async (main) => {
         h("div", { class: "quick-links" },
           h("a", { class: "btn", href: "#devices" }, "📱 الأجهزة المتصلة"),
           DRV.wifi ? h("a", { class: "btn", href: "#wifi" }, DRV.setWifi ? "🔑 غيّر باسورد الواي فاي" : "🔑 اعرف باسورد الواي فاي") : null,
+          usage || DRV.sms ? h("a", { class: "btn", href: "#plan" }, "📦 الباقة والرسايل") : null,
+          h("a", { class: "btn", href: "#speed" }, "⚡ اختبر سرعة النت"),
           DRV.reboot ? h("button", { class: "btn danger-ghost", onclick: (e) => simpleReboot(e.currentTarget) }, "🔄 إعادة تشغيل الراوتر") : null,
-          h("button", { class: "btn", onclick: leaveToRouter }, "↩️ صفحة الراوتر الأصلية"))))
+          h("button", { class: "btn", onclick: leaveToRouter }, "↩️ صفحة الراوتر الأصلية")))),
+    h("div", { class: "grid " + (usage ? "cols-2" : ""), style: "margin-top:16px" },
+      liveCard(),
+      usage ? (planCard(usage, plan, true) || h("div", { class: "card" }, h("h3", null, "📦 الباقة"),
+        h("p", { class: "muted" }, "اتصرف الشهر ده: ", h("b", null, (usage.used / 1073741824).toFixed(1) + " جيجا")),
+        h("a", { class: "btn primary", href: "#plan" }, "اكتب حجم باقتك عشان تعرف فاضل كام"))) : null)
   );
+  if (usage) planAlert(usage);
 };
 
 SIMPLE.devices = async (main) => {
@@ -1981,7 +2069,7 @@ SIMPLE.wifi = async (main) => {
   const ro = !DRV.setWifi;
   const cards = nets.map((w) => {
     const ssid = h("input", { value: w.ssid || "", maxlength: 32, readonly: ro });
-    const pw = pwInput(w.password || "", { minlength: 8, maxlength: 63, readonly: ro });
+    const pw = pwInput(w.password || "", { minlength: 8, maxlength: 63, readonly: ro, strength: true });
     const en = switchEl(w.enabled, null, "الشبكة شغالة");
     if (ro) en.querySelector("input").disabled = true;
     const save = ro ? null : h("button", { class: "btn primary", onclick: (e) => busy(e.currentTarget, async () => {
@@ -2027,6 +2115,433 @@ SIMPLE.system = async (main) => {
           h("button", { class: "btn", onclick: leaveToRouter }, "↩️ افتح صفحة الراوتر الأصلية"))))
   );
 };
+
+/* ================= extras for every router: speed test, live graph, data plan, SMS, passwords ================= */
+const TOOLS = {};
+const SPEED = "https://speed.cloudflare.com";
+const fmtMb = (v) => (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2));
+const lsGet = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v === null ? d : v; } catch { return d; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+
+// time to reach the internet, in ms (no-cors: only the timing is needed)
+async function pingOnce() {
+  const t0 = performance.now();
+  await fetch(SPEED + "/__down?bytes=0&r=" + Math.random(), { mode: "no-cors", cache: "no-store" });
+  return Math.round(performance.now() - t0);
+}
+
+// a small line chart; series: arrays of numbers, colors: CSS colors
+function drawSpark(cv, series, colors) {
+  series = series.map((s) => s.map((v) => (Number.isFinite(v) ? v : 0)));
+  const dpr = window.devicePixelRatio || 1, w = cv.clientWidth || 600, hh = cv.clientHeight || 120;
+  if (cv.width !== w * dpr) { cv.width = w * dpr; cv.height = hh * dpr; }
+  const c = cv.getContext("2d");
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.clearRect(0, 0, w, hh);
+  const max = Math.max(1e-9, ...series.flat()) * 1.15, n = 60;
+  const css = getComputedStyle(document.documentElement);
+  c.strokeStyle = css.getPropertyValue("--border"); c.lineWidth = 1;
+  for (let i = 1; i < 4; i++) { c.beginPath(); c.moveTo(0, (hh * i) / 4); c.lineTo(w, (hh * i) / 4); c.stroke(); }
+  series.forEach((s, k) => {
+    if (s.length < 2) return;
+    const x = (i) => w - ((s.length - 1 - i) * w) / (n - 1), y = (v) => hh - 4 - (v / max) * (hh - 10);
+    const col = colors[k].startsWith("--") ? css.getPropertyValue(colors[k]).trim() : colors[k];
+    c.beginPath(); s.forEach((v, i) => (i ? c.lineTo(x(i), y(v)) : c.moveTo(x(i), y(v))));
+    c.strokeStyle = col; c.lineWidth = 2.2; c.lineJoin = "round"; c.stroke();
+    c.lineTo(x(s.length - 1), hh); c.lineTo(x(0), hh); c.closePath();
+    c.globalAlpha = 0.12; c.fillStyle = col; c.fill(); c.globalAlpha = 1;
+  });
+}
+
+/* live graph on the home page: the router's own speed if it reports one (4G routers), else the ping */
+function liveCard() {
+  const cv = h("canvas", { class: "spark" });
+  const label = h("div", { class: "sub live-label" }, "بيقيس…");
+  const useRate = !!(DRV && DRV.rate);
+  const a = [], b = [];
+  let running = false, timer = null, warmed = false;
+  const card = h("div", { class: "card live-card" },
+    h("h3", null, useRate ? "📈 سرعة النت دلوقتي" : "📈 جودة النت دلوقتي", h("span", { class: "badge sp ok" }, h("span", { class: "live" }), " مباشر")),
+    label, cv,
+    h("div", { class: "legend" }, useRate
+      ? [h("span", { class: "k1" }, "تحميل"), h("span", { class: "k2" }, "رفع")]
+      : [h("span", { class: "k1" }, "البينج (مللي ثانية): كل ما يقل أحسن")]));
+  async function tick() {
+    if (!card.isConnected) { clearInterval(timer); return; }
+    if (document.hidden || running) return;
+    running = true;
+    try {
+      if (useRate) {
+        const r = await dcall(() => DRV.rate());
+        a.push(r.down / 1000); b.push(r.up / 1000);
+        label.textContent = `تحميل ${fmtMb(r.down / 1000)} · رفع ${fmtMb(r.up / 1000)} ميجابت في الثانية`;
+      } else {
+        if (!warmed) { warmed = true; await pingOnce().catch(() => {}); }   // the first one also opens the connection: too slow to count
+        const ms = await pingOnce();
+        a.push(ms);
+        label.textContent = `البينج ${ms} مللي ثانية · ${ms < 60 ? "ممتاز" : ms < 120 ? "كويس" : ms < 250 ? "مقبول" : "بطيء"}`;
+      }
+      if (a.length > 60) a.shift();
+      if (b.length > 60) b.shift();
+      drawSpark(cv, useRate ? [a, b] : [a], ["--primary", "--ok"]);
+    } catch (e) { if (e.message === "login") clearInterval(timer); else label.textContent = "مش قادر أوصل للنت دلوقتي"; }
+    running = false;
+  }
+  timer = setInterval(tick, 2000);
+  setTimeout(tick, 200);
+  return card;
+}
+
+/* ---------- speed test (Cloudflare's public speed endpoints) ---------- */
+async function stDown(sec, onTick) {
+  const ctl = new AbortController();
+  let bytes = 0, stop = false, base = 0, tBase = 0;
+  const t0 = performance.now();
+  const worker = async () => {
+    while (!stop) {
+      const r = await fetch(SPEED + "/__down?bytes=25000000&r=" + Math.random(), { cache: "no-store", signal: ctl.signal });
+      const rd = r.body.getReader();
+      for (;;) { const { done, value } = await rd.read(); if (done || stop) break; bytes += value.length; }
+    }
+  };
+  const ws = [0, 1, 2, 3].map(() => worker().catch((e) => { if (!stop) throw e; }));
+  const rate = () => ((bytes - base) * 8) / ((performance.now() - tBase) / 1000) / 1e6;
+  const tk = setInterval(() => {
+    if (!tBase && performance.now() - t0 > 1000) { base = bytes; tBase = performance.now(); }   // skip the slow start
+    else if (tBase) onTick(rate());
+  }, 250);
+  const fail = Promise.race(ws.map((p) => p.then(() => new Promise(() => {}))));
+  let failed = false;
+  await Promise.race([sleep(sec * 1000), fail]).catch(() => { failed = true; }).finally(() => { clearInterval(tk); });
+  const out = tBase ? rate() : 0;
+  stop = true; ctl.abort();
+  if (failed || !bytes) throw new Error("مقدرتش أوصل لسيرفر الاختبار. اتأكد إن النت شغال وجرب تاني.");
+  return out;
+}
+async function stUp(sec, onTick) {
+  // XHR, not fetch: its upload progress lets slow lines (where one chunk takes longer than the test) still get a number
+  const chunk = new Uint8Array(2 * 1024 * 1024);
+  crypto.getRandomValues(chunk.subarray(0, 65536));
+  let done = 0, stop = false, base = 0, tBase = 0, errs = 0;
+  const live = new Set();
+  const t0 = performance.now();
+  const sent = () => done + [...live].reduce((a, x) => a + x.sent, 0);
+  const worker = () => {
+    if (stop) return;
+    const x = new XMLHttpRequest(), rec = { x, sent: 0 };
+    live.add(rec);
+    x.upload.onprogress = (e) => { rec.sent = e.loaded; };
+    x.onloadend = () => {
+      live.delete(rec);
+      if (stop) return;
+      if (x.status) { done += chunk.length; worker(); }
+      else if (++errs < 10) setTimeout(worker, 400);   // a dropped request: wait a bit and retry
+    };
+    x.open("POST", SPEED + "/__up?r=" + Math.random());
+    x.send(chunk);
+  };
+  [0, 1, 2].forEach(worker);
+  const rate = () => ((sent() - base) * 8) / ((performance.now() - tBase) / 1000) / 1e6;
+  const tk = setInterval(() => {
+    if (!tBase && performance.now() - t0 > 1000) { base = sent(); tBase = performance.now(); }   // skip the slow start
+    else if (tBase) onTick(rate());
+  }, 300);
+  await sleep(sec * 1000);
+  clearInterval(tk);
+  const out = tBase ? rate() : 0, any = sent();   // read before abort(): aborting drops the requests from `live`
+  stop = true;
+  live.forEach((r) => r.x.abort());
+  if (!any) throw new Error("مقدرتش أوصل لسيرفر الاختبار. اتأكد إن النت شغال وجرب تاني.");
+  return out;
+}
+
+TOOLS.speed = async (main) => {
+  const big = h("div", { class: "st-num" }, "—");
+  const phase = h("div", { class: "st-phase" }, "دوس ابدأ عشان تقيس سرعة النت على الجهاز ده");
+  const cell = (label) => { const v = h("b", null, "—"); return [h("div", { class: "st-cell" }, h("span", null, label), v), v]; };
+  const [pc, pv] = cell("البينج"), [jc, jv] = cell("التذبذب"), [dc, dv] = cell("التحميل"), [uc, uv] = cell("الرفع");
+  const cv = h("canvas", { class: "spark" });
+  const trace = [];
+  const lastTxt = (l) => l ? `آخر اختبار: تحميل ${fmtMb(l.d)} · رفع ${fmtMb(l.u)} ميجابت · بينج ${l.p} مللي (${new Date(l.t).toLocaleString(PREF.lang === "en" ? "en-GB" : "ar-EG")})` : "";
+  const lastBox = h("p", { class: "hint" }, lastTxt(lsGet("rpSpeedLast", null)));
+  const start = h("button", { class: "btn primary big", onclick: async () => {
+    if (DRV && DRV.usage && !(await confirmBox({ title: "اختبار السرعة بيصرف من الباقة", text: "الاختبار بيحمّل ويرفع بيانات عشان يقيس السرعة، وده ممكن يصرف من 50 لـ 300 ميجا من باقة الراوتر الهوائي.", ok: "ابدأ" }))) return;
+    start.disabled = true; trace.length = 0;
+    [pv, jv, dv, uv].forEach((x) => (x.textContent = "—"));
+    try {
+      phase.textContent = "بيقيس البينج…"; big.textContent = "…";
+      await pingOnce().catch(() => {});                          // first one opens the connection
+      const ps = [];
+      for (let i = 0; i < 8; i++) ps.push(await pingOnce());
+      ps.sort((x, y) => x - y);
+      const p = ps[Math.floor(ps.length / 2)];
+      const jit = Math.round(ps.slice(1).reduce((s, v, i) => s + Math.abs(v - ps[i]), 0) / (ps.length - 1));
+      pv.textContent = p + " ms"; jv.textContent = jit + " ms";
+      phase.textContent = "بيقيس سرعة التحميل…";
+      const d = await stDown(8, (v) => { big.textContent = fmtMb(v); trace.push(v); if (trace.length > 60) trace.shift(); drawSpark(cv, [trace], ["--primary"]); });
+      dv.textContent = fmtMb(d) + " Mbps";
+      phase.textContent = "بيقيس سرعة الرفع…"; trace.length = 0;
+      const u = await stUp(6, (v) => { big.textContent = fmtMb(v); trace.push(v); if (trace.length > 60) trace.shift(); drawSpark(cv, [trace], ["--ok"]); });
+      uv.textContent = fmtMb(u) + " Mbps";
+      big.textContent = fmtMb(d);
+      phase.textContent = d >= 25 ? "النت سريع ✅ يكفي فيديو 4K وألعاب أونلاين" : d >= 8 ? "النت كويس 👍 يكفي فيديو HD ومكالمات فيديو" : d >= 3 ? "النت مقبول، الفيديو هيشتغل بجودة متوسطة" : "النت بطيء ⚠️ جرب تقرّب من الراوتر أو تعمل ريستارت";
+      const rec = { d, u, p, t: Date.now() };
+      lsSet("rpSpeedLast", rec); lastBox.textContent = lastTxt(rec);
+    } catch (e) { phase.textContent = e.message || "حصلت مشكلة في الاختبار"; big.textContent = "—"; }
+    start.disabled = false; start.textContent = "اختبر تاني";
+  } }, "ابدأ الاختبار");
+  main.replaceChildren(
+    pageHead("اختبار السرعة", "سرعة النت من الجهاز ده للإنترنت"),
+    h("div", { class: "card st-card" },
+      h("div", { class: "st-gauge" }, big, h("div", { class: "st-unit" }, "ميجابت في الثانية")), phase, cv,
+      h("div", { class: "st-grid" }, pc, jc, dc, uc), start, lastBox),
+    h("div", { class: "note info", style: "margin-top:16px" },
+      "النتيجة دي سرعة الجهاز اللي انت عليه، وبتتأثر بالواي فاي. لو عايز تعرف سرعة الخط نفسه، جرب من جهاز قريب من الراوتر أو متوصل بكابل. الاختبار بيستخدم سيرفرات Cloudflare."));
+};
+
+/* ---------- WiFi password strength and generator ---------- */
+function pwStrength(p) {
+  if (!p) return { score: -1, why: "" };
+  const low = p.toLowerCase();
+  if (/^(12345678|123456789|1234567890|87654321|password\d*|passw0rd|qwerty\w*|11111111|00000000|88888888|iloveyou|admin\d*|abcd1234|a1b2c3d4|wifi\d*|internet\d*|welcome\d*)$/.test(low) || /^(.)\1+$/.test(p))
+    return { score: 0, why: "ده من أشهر الباسوردات، أي حد يقدر يخمنه" };
+  if (/^(\+?2)?01[0125]\d{8}$/.test(p)) return { score: 0, why: "رقم موبايل، وده من أول حاجة الناس بتجربها" };
+  const pool = (/[a-z]/.test(p) ? 26 : 0) + (/[A-Z]/.test(p) ? 26 : 0) + (/\d/.test(p) ? 10 : 0) + (/[^a-zA-Z0-9]/.test(p) ? 33 : 0);
+  let bits = p.length * Math.log2(Math.max(pool, 2));
+  if (/(0123|1234|2345|3456|4567|5678|6789|abcd|qwer|asdf)/i.test(p)) bits -= 12;
+  if (/^(19|20)\d{2}$|\d{2}[\/.-]\d{2}/.test(p)) bits -= 8;
+  if (/^\d+$/.test(p)) return { score: bits < 40 ? 0 : 1, why: "أرقام بس، سهل يتخمن. ضيف حروف" };
+  const score = bits < 30 ? 0 : bits < 40 ? 1 : bits < 55 ? 2 : bits < 70 ? 3 : 4;
+  const why = p.length < 10 ? "خليه 12 حرف أو أكتر" : pool < 62 ? "خلط حروف كبيرة وصغيرة وأرقام" : "";
+  return { score, why };
+}
+function genPassword() {
+  const set = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  for (;;) {
+    const r = crypto.getRandomValues(new Uint32Array(12));
+    const s = [...r].map((x) => set[x % set.length]).join("");
+    if (/\d/.test(s) && /[A-Z]/.test(s) && /[a-z]/.test(s)) return s.slice(0, 4) + "-" + s.slice(4, 8) + "-" + s.slice(8);
+  }
+}
+const STRENGTH = ["ضعيف جدًا", "ضعيف", "متوسط", "قوي", "قوي جدًا"];
+function strengthMeter(inp, canGen) {
+  const bar = h("div", { class: "pw-bar" }, h("i"), h("i"), h("i"), h("i"));
+  const txt = h("span", { class: "pw-txt" });
+  const box = h("div", { class: "pw-meter" }, bar, txt,
+    canGen ? h("button", { type: "button", class: "btn small", onclick: () => { inp.value = genPassword(); inp.type = "text"; upd(); inp.dispatchEvent(new Event("input")); } }, "🎲 اعمل باسورد قوي") : null);
+  function upd() {
+    const s = pwStrength(inp.value);
+    box.dataset.s = s.score;
+    txt.textContent = s.score < 0 ? "" : "القوة: " + STRENGTH[s.score] + (s.why ? " · " + s.why : "");
+  }
+  inp.addEventListener("input", upd);
+  upd();
+  return box;
+}
+
+/* ---------- 4G data plan, balance code and SMS ---------- */
+function planCycle(day) {
+  const now = new Date(), d = Math.max(1, Math.min(31, day | 0 || 1));
+  const at = (y, m) => new Date(y, m, Math.min(d, new Date(y, m + 1, 0).getDate()));
+  let start = at(now.getFullYear(), now.getMonth());
+  if (start > now) start = at(now.getFullYear(), now.getMonth() - 1);
+  const next = at(start.getFullYear(), start.getMonth() + 1);
+  const DAY = 86400000;
+  return { start, next, elapsed: Math.max(0.5, (now - start) / DAY), left: Math.max(0, (next - now) / DAY), total: (next - start) / DAY };
+}
+// the plan the user saved, else the data limit set on the router itself
+function myPlan(u) {
+  const p = lsGet("rpPlan", null);
+  if (p && p.gb) return p;
+  return u && u.limitGB ? { gb: Math.round(u.limitGB), day: u.startDay || 1, fromRouter: true } : null;
+}
+function planSummary(u, plan) {
+  if (!u || !plan || !plan.gb) return null;
+  const usedGB = u.used / 1073741824, c = planCycle(plan.day);
+  const pct = Math.min(100, (usedGB / plan.gb) * 100), leftGB = Math.max(0, plan.gb - usedGB);
+  const perDay = usedGB / c.elapsed, proj = perDay * c.total;
+  return { usedGB, pct, leftGB, perDay, proj, daysLeft: Math.ceil(c.left), allowance: c.left > 0 ? leftGB / c.left : 0,
+    runsOut: perDay > 0 && leftGB / perDay < c.left ? Math.ceil(leftGB / perDay) : null };
+}
+function planBar(s) {
+  return h("div", { class: "plan-bar" + (s.pct >= 90 ? " bad" : s.pct >= 80 ? " warn" : "") }, h("i", { style: `width:${s.pct.toFixed(1)}%` }));
+}
+function planCard(u, plan, compact) {
+  const s = planSummary(u, plan);
+  if (!s) return null;
+  return h("div", { class: "card" },
+    h("h3", null, "📦 الباقة", h("a", { class: "btn small sp", href: "#plan" }, compact ? "التفاصيل" : "تعديل")),
+    h("div", { class: "plan-big" }, h("b", null, s.usedGB.toFixed(1)), " / ", h("b", null, plan.gb), " جيجا", h("span", { class: "muted" }, ` (${s.pct.toFixed(0)}%)`)),
+    planBar(s),
+    h("div", { class: "plan-facts" },
+      h("span", null, "فاضل ", h("b", null, s.leftGB.toFixed(1)), " جيجا"),
+      h("span", null, "التجديد بعد ", h("b", null, s.daysLeft), " يوم"),
+      h("span", null, "بتصرف ", h("b", null, s.perDay.toFixed(1)), " جيجا في اليوم")),
+    s.runsOut !== null
+      ? h("div", { class: "note warn", style: "margin-top:10px" }, `لو كملت بنفس المعدل، الباقة هتخلص بعد حوالي ${s.runsOut} يوم، قبل التجديد. علشان توصل للتجديد خليك على ${s.allowance.toFixed(1)} جيجا في اليوم.`)
+      : h("div", { class: "note ok", style: "margin-top:10px" }, `ماشي كويس: لو كملت كده هتصرف حوالي ${s.proj.toFixed(0)} جيجا لحد التجديد.`));
+}
+function planAlert(u) {
+  const s = planSummary(u, myPlan(u));
+  if (!s || s.pct < 80) return;
+  const key = new Date().toDateString() + (s.pct >= 90 ? "90" : "80");
+  if (lsGet("rpPlanAlert", "") === key) return;
+  lsSet("rpPlanAlert", key);
+  toast(`⚠️ صرفت ${s.pct.toFixed(0)}% من الباقة. فاضل ${s.leftGB.toFixed(1)} جيجا.`, "bad");
+}
+
+TOOLS.plan = async (main) => {
+  if (!DRV || !(DRV.usage || DRV.sms || DRV.ussd)) {
+    main.replaceChildren(pageHead("الباقة والرسايل", ""), h("div", { class: "card empty" }, "الصفحة دي للراوترات الهوائي (4G) بس."));
+    return;
+  }
+  const u = DRV.usage ? await soft(dcall(() => DRV.usage())) : null;
+  let plan = myPlan(u);
+  const gb = h("input", { type: "number", min: "1", max: "5000", step: "1", value: plan ? plan.gb : "", placeholder: "مثلًا 140" });
+  const day = h("input", { type: "number", min: "1", max: "31", value: plan ? plan.day : "", placeholder: "مثلًا 15" });
+  const summary = h("div", null, planCard(u, plan) || h("div", { class: "empty" }, u ? "اكتب حجم باقتك ويوم التجديد، واللوحة هتحسبلك فاضل كام وهتخلص إمتى." : "الراوتر ده مش بيقول الاستهلاك."));
+  const planBox = DRV.usage ? h("div", { class: "card" },
+    h("h3", null, "📦 عداد الباقة"),
+    u ? h("p", { class: "muted", style: "margin-top:0" }, "اتصرف الشهر ده حسب عداد الراوتر: ", h("b", null, (u.used / 1073741824).toFixed(2) + " جيجا")) : null,
+    h("div", { class: "form-grid" }, h("label", null, "حجم الباقة (جيجا)", gb), h("label", null, "يوم التجديد في الشهر", day)),
+    h("div", { class: "form-actions" }, h("button", { class: "btn primary", onclick: () => {
+      const g = Number(gb.value), d = Number(day.value);
+      if (!(g > 0)) { toast("اكتب حجم الباقة بالجيجا", "bad"); return; }
+      if (!(d >= 1 && d <= 31)) { toast("يوم التجديد من 1 لـ 31", "bad"); return; }
+      plan = { gb: g, day: d }; lsSet("rpPlan", plan);
+      summary.replaceChildren(planCard(u, plan) || "");
+      toast("اتحفظت الباقة", "ok");
+    } }, "احفظ")),
+    h("p", { class: "hint" }, "الحساب ده من عداد الراوتر، والعداد بيبدأ من يوم معين في الشهر متظبط في صفحة الراوتر. لو الرقم مختلف عن رسالة الشركة، اعتمد على رسالة الشركة.")) : null;
+
+  // balance / quota code (USSD)
+  let ussdBox = null;
+  if (DRV.ussd) {
+    const codeIn = h("input", { class: "ltr-in", value: lsGet("rpUssd", ""), placeholder: "*000#", maxlength: "40" });
+    const out = h("div", { class: "ussd-out hidden", "data-notr": "", dir: "auto" });
+    const send = h("button", { class: "btn primary", onclick: (e) => busy(e.currentTarget, async () => {
+      const c = codeIn.value.trim();
+      if (!/^[*#0-9]{3,40}$/.test(c)) throw new Error("الكود لازم يكون أرقام و * و # بس، زي *000#");
+      lsSet("rpUssd", c);
+      out.classList.add("hidden");
+      const txt = await dcall(() => DRV.ussd(c));
+      out.textContent = txt; out.classList.remove("hidden");
+    }) }, "ابعت");
+    ussdBox = h("div", { class: "card" },
+      h("h3", null, "💳 اعرف رصيدك أو الباقة"),
+      h("p", { class: "muted", style: "margin-top:0" }, "اكتب كود الاستعلام بتاع شركتك (مكتوب في رسايل الشركة أو على موقعها)، والرد هيظهر هنا."),
+      h("div", { class: "row" }, h("div", { style: "flex:1;min-width:160px" }, codeIn), send), out);
+  }
+
+  // SMS inbox
+  let smsBox = null;
+  if (DRV.sms) {
+    const listEl = h("div", { class: "sms-list" }, spinner());
+    const load = async () => {
+      try {
+        const msgs = await dcall(() => DRV.sms());
+        listEl.replaceChildren(...(msgs.length ? msgs.map((m) => {
+          const el = h("div", { class: "sms" + (m.unread ? " unread" : "") },
+            h("div", { class: "sms-head" }, h("b", { "data-notr": "", dir: "ltr" }, m.from || "—"), m.unread ? h("span", { class: "badge pri" }, "جديدة") : null, h("span", { class: "muted mono" }, m.date)),
+            h("div", { class: "sms-text", "data-notr": "", dir: "auto" }, m.text));
+          if (m.unread && DRV.readSms) el.addEventListener("click", () => { dcall(() => DRV.readSms(m.id)).then(() => { el.classList.remove("unread"); const b = el.querySelector(".badge"); if (b) b.remove(); }).catch(() => {}); });
+          return el;
+        }) : [h("div", { class: "empty" }, "مفيش رسايل")]));
+      } catch (e) { if (e.message !== "login") listEl.replaceChildren(h("div", { class: "empty" }, e.message)); }
+    };
+    smsBox = h("div", { class: "card" }, h("h3", null, "✉️ الرسايل", h("button", { class: "btn small sp", onclick: (e) => busy(e.currentTarget, load) }, "⟳ تحديث")),
+      h("p", { class: "hint", style: "margin-top:0" }, "رسايل الشريحة اللي في الراوتر، زي رسايل الشركة عن الباقة. دوس على الرسالة الجديدة عشان تتعلم إنها اتقرت."), listEl);
+    load();
+  }
+  main.replaceChildren(pageHead("الباقة والرسايل", "استهلاك الباقة ورصيدك ورسايل الشريحة"),
+    planBox ? h("div", { class: "grid cols-2" }, planBox, summary) : null,
+    ussdBox, smsBox);
+};
+
+/* ---------- light / dark and Arabic / English ---------- */
+const PREF = { theme: lsGet("rpTheme", "dark"), lang: lsGet("rpLang", "ar") };
+function applyTheme() {
+  document.documentElement.dataset.theme = PREF.theme;
+  const b = $("#themeBtn"); if (b) b.textContent = PREF.theme === "light" ? "🌙" : "☀️";
+  const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = PREF.theme === "light" ? "#f4f5f9" : "#0c0e13";
+}
+const ME = document.currentScript && document.currentScript.src;
+// orig: the Arabic a text node had before we translated it; mine: what we last wrote into it (so our own writes,
+// which the observer also sees, are not translated again and again)
+const I18N = { dict: null, re: null, orig: new WeakMap(), mine: new WeakMap(), attrs: new WeakMap(), obs: null };
+const AR = /[؀-ۿ]/;
+function trString(s) {
+  if (!I18N.dict || !AR.test(s)) return s;
+  const t = s.trim();
+  if (I18N.dict[t] !== undefined) return s.replace(t, I18N.dict[t]);
+  return s.replace(I18N.re, (m) => I18N.dict[m]);
+}
+const skipTr = (el) => !!(el && el.closest && el.closest("[data-notr],script,style,textarea"));
+function trTree(root) {
+  if (root.nodeType === 3) {
+    const v = root.nodeValue;
+    if (I18N.mine.has(root)) {
+      if (I18N.mine.get(root) === v) return;           // our own write
+      I18N.orig.delete(root); I18N.mine.delete(root);  // the page changed it since: forget the old Arabic
+    }
+    if (!AR.test(v) || skipTr(root.parentElement)) return;
+    const t = trString(v);
+    I18N.orig.set(root, v); I18N.mine.set(root, t);
+    if (t !== v) root.nodeValue = t;
+    return;
+  }
+  if (root.nodeType !== 1 || skipTr(root)) return;
+  const els = [root, ...root.querySelectorAll("[placeholder],[title],[aria-label]")];
+  for (const el of els) for (const a of ["placeholder", "title", "aria-label"]) {
+    const v = el.getAttribute(a);
+    if (v && AR.test(v) && !skipTr(el)) {
+      const t = trString(v);
+      if (t === v) continue;
+      const o = I18N.attrs.get(el) || {}; o[a] = v; I18N.attrs.set(el, o); el.setAttribute(a, t);
+    }
+  }
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = w.nextNode(); n; n = w.nextNode()) trTree(n);
+}
+function untrTree(root) {
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = w.nextNode(); n; n = w.nextNode()) {
+    if (I18N.orig.has(n) && I18N.mine.get(n) === n.nodeValue && n.nodeValue !== I18N.orig.get(n)) n.nodeValue = I18N.orig.get(n);
+    I18N.orig.delete(n); I18N.mine.delete(n);
+  }
+  for (const el of root.querySelectorAll("*")) { const o = I18N.attrs.get(el); if (o) { for (const [a, v] of Object.entries(o)) el.setAttribute(a, v); I18N.attrs.delete(el); } }
+}
+async function loadEn() {
+  if (I18N.dict) return;
+  await new Promise((ok, bad) => {
+    if (window.RP_EN) return ok();
+    const s = document.createElement("script");
+    s.src = new URL("en.js", ME || location.href).href + "?v=" + Date.now();
+    s.onload = ok; s.onerror = () => bad(new Error("Couldn't load the English texts. Check the internet and try again."));
+    document.head.appendChild(s);
+  });
+  I18N.dict = window.RP_EN;
+  const keys = Object.keys(I18N.dict).sort((a, b) => b.length - a.length).map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  I18N.re = new RegExp("(?<![\\u0600-\\u06FF])(?:" + keys.join("|") + ")(?![\\u0600-\\u06FF])", "g");
+}
+async function applyLang() {
+  const en = PREF.lang === "en";
+  document.documentElement.lang = en ? "en" : "ar";
+  document.documentElement.dir = en ? "ltr" : "rtl";
+  $$(".lang-btn").forEach((b) => { b.textContent = en ? "ع" : "EN"; b.title = en ? "العربي" : "English"; });
+  if (en) {
+    try { await loadEn(); } catch (e) { PREF.lang = "ar"; lsSet("rpLang", "ar"); document.documentElement.dir = "rtl"; toast(e.message, "bad"); return; }
+    trTree(document.body); document.title = trString(document.title);
+    if (!I18N.obs) {
+      I18N.obs = new MutationObserver((ms) => { if (PREF.lang !== "en") return; for (const m of ms) { if (m.type === "characterData") trTree(m.target); else m.addedNodes.forEach(trTree); } });
+      I18N.obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+    }
+  } else {
+    untrTree(document.body);
+    document.title = "لوحة الراوتر";
+  }
+  $$(".lang-btn").forEach((b) => { b.textContent = en ? "ع" : "EN"; });
+}
 
 /* ================= boot ================= */
 $("#loginForm").addEventListener("submit", async (e) => {
@@ -2090,6 +2605,12 @@ if (DIRECT && FAMILY !== "zte" && DRIVERS[FAMILY]) {
   $("#side a[data-view=devices]").lastChild.textContent = "الأجهزة";
   $("#side a[data-view=system]").lastChild.textContent = "الصيانة";
 }
+Object.assign(VIEWS, TOOLS);
+if (DRV && (DRV.usage || DRV.sms)) document.body.classList.add("mobile");
+applyTheme();
+$("#themeBtn").addEventListener("click", () => { PREF.theme = PREF.theme === "light" ? "dark" : "light"; lsSet("rpTheme", PREF.theme); applyTheme(); if (currentView && currentView.name === "home") route(); });
+$$(".lang-btn").forEach((b) => b.addEventListener("click", () => { PREF.lang = PREF.lang === "en" ? "ar" : "en"; lsSet("rpLang", PREF.lang); applyLang(); }));
+if (PREF.lang === "en") applyLang();
 // the username differs by ISP firmware on the same router
 $("#lUser").parentElement.insertAdjacentElement("afterend", h("div", { class: "user-hint" }, "اسم المستخدم غالبًا: ",
   [["وي", "admin"], ["فودافون", "vodafone"], ["أورنج واتصالات", "user"]].map(([isp, u]) => h("span", null, isp + " ", h("bdi", null, u)))));
