@@ -235,6 +235,9 @@ html[dir="ltr"] .switch input:checked + .track::after { transform: translateX(16
 .user-hint { margin: -8px 4px 0; font-size: 11.5px; color: var(--muted); text-align: start; }
 .user-hint span { display: inline-block; margin-inline-start: 8px; }
 .user-hint bdi { color: var(--text); font-weight: 700; }
+.remember { display: flex; align-items: center; gap: 9px; margin: 2px 2px 0; color: var(--muted); font-size: 14px; font-weight: 500; cursor: pointer; user-select: none; }
+.remember input { width: 18px; height: 18px; flex: none; margin: 0; padding: 0; accent-color: var(--primary-btn); cursor: pointer; }
+.remember-note { margin: -4px 2px 0; font-size: 12.5px; }
 .secure { display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 500; }
 .secure svg { width: 14px; height: 14px; color: var(--ok); }
 .login .hint { text-align: center; font-size: 12px; }

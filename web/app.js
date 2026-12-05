@@ -693,12 +693,31 @@ const VIEWS = {};
 let currentView = null;
 let autoTimer = null;
 
+/* "Remember me": only when the user ticks it. rpRemember {u, p, router} sits in this browser's storage for this
+ * site (inside the router's page that is the router's own address). With it the panel logs in by itself when it
+ * opens and when the router's session runs out. One automatic try per opening of the panel, so a changed password
+ * can't lock the router; after "خروج" it waits for the user. */
+let autoLoginTry = false, autoLoginDone = false;
+function remembered() {
+  const s = lsGet("rpRemember", null);
+  return s && s.p && (DIRECT || !s.router || s.router === $("#lRouter").value.trim()) ? s : null;
+}
 function showLogin(msg) {
   $("#app").classList.add("hidden");
   $("#login").classList.remove("hidden");
   const e = $("#loginErr");
   if (msg) { e.textContent = msg; e.classList.remove("hidden"); } else e.classList.add("hidden");
   clearInterval(autoTimer);
+  const saved = remembered();
+  if (saved) {
+    $("#lUser").value = saved.u; $("#lPass").value = saved.p;
+    $("#lRemember").checked = true; $("#rememberNote").classList.remove("hidden");
+    if (!autoLoginDone) {
+      autoLoginDone = true; autoLoginTry = true;
+      setTimeout(() => $("#loginForm").requestSubmit(), 0);
+      return;
+    }
+  }
   setTimeout(() => $("#lPass").focus(), 50);
 }
 
@@ -3121,23 +3140,28 @@ async function applyLang() {
 $("#loginForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const btn = $("#loginBtn"), err = $("#loginErr");
+  const auto = autoLoginTry; autoLoginTry = false;
   err.classList.add("hidden");
   btn.disabled = true; btn.textContent = "جاري الدخول…";
+  const u = $("#lUser").value, p = $("#lPass").value, router = $("#lRouter").value.trim();
   try {
     let r;
     try {
-      r = await apiFetch("login", { username: $("#lUser").value, password: $("#lPass").value, router: $("#lRouter").value.trim() });
+      r = await apiFetch("login", { username: u, password: p, router });
     } catch { throw new Error(NO_HELPER); }
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.ok) throw new Error(j.error || "مقدرتش أدخل");
     setToken(j.token);
-    $("#lPass").value = "";
+    lsSet("rpRemember", $("#lRemember").checked ? { u, p, router } : null);
+    if (!$("#lRemember").checked) $("#lPass").value = "";
+    autoLoginDone = false;   // the next time the session runs out, log in again by itself
     $("#routerPill").textContent = "الراوتر " + $("#lRouter").value.trim();
     showApp();
   } catch (ex) {
     if (ex.message === NO_HELPER) { showNoHelper(); return; }
-    err.textContent = ex.message;
+    err.textContent = ex.message + (auto ? " (الدخول التلقائي بالباسورد المحفوظ منفعش. اتأكد منه ودوس دخول.)" : "");
     err.classList.remove("hidden");
+    if (auto) setTimeout(() => $("#lPass").focus(), 50);
   } finally { btn.disabled = false; btn.textContent = "دخول"; }
 });
 $("#lRouter").addEventListener("input", () => { $("#routerShow").textContent = $("#lRouter").value.trim() || "192.168.1.1"; });
@@ -3157,7 +3181,12 @@ $("#collapseBtn").addEventListener("click", () => setMini(!document.documentElem
 window.addEventListener("resize", () => moveInd());
 $("#side").addEventListener("transitionend", (e) => { if (e.target.id === "side") moveInd(); });
 $("#refreshBtn").addEventListener("click", route);
-$("#logoutBtn").addEventListener("click", async () => { try { await call("logout"); } catch {} setToken(""); showLogin("خرجت. الراوتر بقى فاضي تقدر تدخله من أي مكان."); });
+$("#logoutBtn").addEventListener("click", async () => { try { await call("logout"); } catch {} setToken(""); autoLoginDone = true; showLogin("خرجت. الراوتر بقى فاضي تقدر تدخله من أي مكان."); });
+// unticking forgets the saved login right away
+$("#lRemember").addEventListener("change", (e) => {
+  $("#rememberNote").classList.toggle("hidden", !e.target.checked);
+  if (!e.target.checked) { lsSet("rpRemember", null); toast("الباسورد المحفوظ اتمسح", "ok"); }
+});
 $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") { /* keep modal: explicit buttons only */ } });
 window.addEventListener("hashchange", () => { if (!$("#app").classList.contains("hidden")) route(); });
 

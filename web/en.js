@@ -666,5 +666,10 @@ window.RP_EN = {
   "لقيت عداد في الراوتر، والباقة بقت بتتابع لوحدها": "Found a counter in the router. The plan now tracks itself",
   "دوّر على عداد في الراوتر": "Look for a counter in the router",
   "اللوحة تقدر تدوّر في صفحات الراوتر على عداد للنت اللي اتصرف. لو لقته، هتتابع الباقة لوحدها بدل ما تكتب المتبقي كل شوية. البحث بيقرا بس ومش بيغيّر أي حاجة في الراوتر.": "The panel can search the router's pages for a data-usage counter. If it finds one, it tracks your plan by itself instead of you entering what's left every time. The search only reads and changes nothing on the router.",
-  "ملقتش عداد استهلاك في صفحات الراوتر ده. ابعتلنا أسماء الخانات اللي تحت عشان ندوّر فيها بنفسنا (الأسماء بس، من غير قيم ولا باسوردات).": "No usage counter found in this router's pages. Send us the field names below so we can look ourselves (names only, no values or passwords)."
+  "ملقتش عداد استهلاك في صفحات الراوتر ده. ابعتلنا أسماء الخانات اللي تحت عشان ندوّر فيها بنفسنا (الأسماء بس، من غير قيم ولا باسوردات).": "No usage counter found in this router's pages. Send us the field names below so we can look ourselves (names only, no values or passwords).",
+  "(الدخول التلقائي بالباسورد المحفوظ منفعش. اتأكد منه ودوس دخول.)": "(Automatic login with the saved password didn't work. Check it and press Log in.)",
+  "الباسورد المحفوظ اتمسح": "Saved password removed",
+  "الباسورد بيروح للراوتر بس، ومش بيتحفظ إلا لو اخترت «افتكرني»": "Your password goes to the router only, and is saved only if you choose \"Remember me\"",
+  "افتكرني على الجهاز ده": "Remember me on this device",
+  "اللوحة هتدخل لوحدها المرات الجاية. الباسورد بيتحفظ في المتصفح ده بس، فمتعلّمش عليها على جهاز حد تاني.": "The panel will log in by itself next time. The password is saved in this browser only, so don't tick this on someone else's device."
 };
