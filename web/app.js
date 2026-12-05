@@ -46,13 +46,67 @@ function toast(msg, kind = "") {
 
 function spinner() { return h("div", { class: "spinner" }); }
 
-const ICONS = {
-  globe: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>',
-  devices: '<svg viewBox="0 0 24 24"><rect x="2" y="4" width="14" height="10" rx="2"/><path d="M6 18h6"/><rect x="17" y="8" width="5" height="12" rx="1.5"/></svg>',
-  block: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/></svg>',
-  wifi: '<svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>',
-  eye: '<svg viewBox="0 0 24 24" style="width:18px;height:18px"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+// repaint a list without a jump: rows already shown stay still, only new ones fade in (rows carry data-key)
+function swapList(box, rows) {
+  const had = new Set([...box.children].map((c) => c.dataset.key).filter(Boolean));
+  const first = !had.size;
+  rows.forEach((r, i) => {
+    if (r.dataset && r.dataset.key && !had.has(r.dataset.key)) {
+      r.classList.add("enter");
+      if (first) r.style.animationDelay = Math.min(i, 8) * 30 + "ms";
+    }
+  });
+  box.replaceChildren(...rows);
+}
+
+// one set of line icons (Lucide shapes), all drawn with the same stroke from style.css
+const ICON_PATHS = {
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+  devices: '<rect x="2" y="4" width="14" height="10" rx="2"/><path d="M6 18h6"/><rect x="17" y="8" width="5" height="12" rx="1.5"/>',
+  block: '<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>',
+  wifi: '<path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><path d="M12 20h.01"/>',
+  wifiOff: '<path d="M12 20h.01M8.5 16.43a5 5 0 0 1 7 0M5 12.86a10 10 0 0 1 5.17-2.69M19 12.86a10 10 0 0 0-2.01-1.52M2 8.82a15 15 0 0 1 4.18-2.65M22 8.82a15 15 0 0 0-11.29-3.76M2 2l20 20"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  down: '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
+  up: '<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>',
+  smartphone: '<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/>',
+  tablet: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M12 18h.01"/>',
+  tv: '<rect x="2" y="7" width="20" height="15" rx="2"/><path d="m17 2-5 5-5-5"/>',
+  laptop: '<path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/>',
+  gamepad: '<path d="M6 12h4M8 10v4M15 13h.01M18 11h.01"/><rect x="2" y="6" width="20" height="12" rx="2"/>',
+  printer: '<path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8" rx="1"/>',
+  monitor: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  router: '<rect x="2" y="14" width="20" height="8" rx="2"/><path d="M6.01 18H6M10.01 18H10M15 10v4M17.84 7.17a4 4 0 0 0-5.66 0M20.66 4.34a8 8 0 0 0-11.31 0"/>',
+  pencil: '<path d="M21.17 6.81a1 1 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/><path d="m15 5 4 4"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
+  key: '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  ports: '<path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/>',
+  gauge: '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
+  power: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  package: '<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.3 7 8.7 5 8.7-5"/>',
+  mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
+  wallet: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>',
+  activity: '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>',
+  shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+  wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
+  lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/>',
+  timer: '<path d="M10 2h4M12 14l3-3"/><circle cx="12" cy="14" r="8"/>',
+  plus: '<path d="M5 12h14M12 5v14"/>',
+  pin: '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
+  sparkles: '<path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.14-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0L14.06 8.5A2 2 0 0 0 15.5 9.94l6.14 1.58a.5.5 0 0 1 0 .96L15.5 14.06a2 2 0 0 0-1.44 1.44l-1.58 6.14a.5.5 0 0 1-.96 0z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+  moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+  back: '<path d="M5 12h14M12 5l7 7-7 7"/>',
+  check: '<circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/>',
+  chart: '<path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/>',
 };
+const svgOf = (name) => `<svg viewBox="0 0 24 24">${ICON_PATHS[name] || ""}</svg>`;
+const ICONS = new Proxy({}, { get: (_, k) => svgOf(k) });
+const ic = (name, cls = "") => h("span", { class: "ic " + cls, "aria-hidden": "true", html: svgOf(name) });
 
 // numbers on the home cards count up from 0 when the page opens
 function countUp(el) {
@@ -137,11 +191,11 @@ function pwInput(value, attrs = {}) {
 }
 
 async function busy(btn, fn) {
-  const old = btn ? btn.textContent : "";
-  if (btn) { btn.disabled = true; btn.textContent = "جاري التنفيذ…"; }
+  const old = btn ? [...btn.childNodes] : [];   // keep the icon, not just the text
+  if (btn) { btn.disabled = true; btn.replaceChildren(h("span", { class: "btn-spin" }), "جاري التنفيذ…"); }
   try { return await fn(); }
   catch (e) { if (e.message !== "login") toast(e.message || String(e), "bad"); }
-  finally { if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = old; } }
+  finally { if (btn && btn.isConnected) { btn.disabled = false; btn.replaceChildren(...old); } }
 }
 
 /* ================= API ================= */
@@ -616,6 +670,7 @@ function route() {
   const view = VIEWS[name] ? name : "home";
   $$(".side a").forEach((a) => a.classList.toggle("active", a.dataset.view === (view === "page" ? "all" : view)));
   $("#side").classList.remove("open"); $("#scrim").classList.remove("open");
+  moveInd();
   clearInterval(autoTimer);
   currentView = { name: view, arg };
   const main = $("#main");
@@ -631,6 +686,17 @@ function route() {
     main.replaceChildren(h("div", { class: "card" }, h("h3", null, "حصلت مشكلة"), h("p", { class: "muted" }, e.message),
       h("button", { class: "btn primary", onclick: route }, "حاول تاني")));
   });
+}
+
+// the soft block behind the active menu item slides to it instead of jumping
+function moveInd() {
+  const ind = $(".side-ind"), a = $(".side a.active");
+  if (!ind) return;
+  if (!a || !a.offsetParent) { ind.style.opacity = "0"; return; }
+  ind.style.opacity = "1";
+  ind.style.width = a.offsetWidth + "px";
+  ind.style.height = a.offsetHeight + "px";
+  ind.style.transform = `translate(${a.offsetLeft}px, ${a.offsetTop}px)`;
 }
 
 function pageHead(title, sub, ...actions) {
@@ -649,14 +715,14 @@ function connName(alias) {
 }
 function devIcon(d) {
   const n = (d.host || "").toLowerCase();
-  if (/iphone|android|galaxy|redmi|realme|oppo|vivo|xiaomi|huawei|honor|nokia|phone|samsung|poco|infinix|tecno/.test(n)) return "📱";
-  if (/ipad|tab/.test(n)) return "📲";
-  if (/tv|bravia|roku|chromecast|firestick|shield/.test(n)) return "📺";
-  if (/desktop|laptop|pc|macbook|imac|win|thinkpad|lenovo|dell|hp-|asus/.test(n)) return "💻";
-  if (/ps4|ps5|playstation|xbox|nintendo/.test(n)) return "🎮";
-  if (/printer|epson|canon|brother/.test(n)) return "🖨️";
-  if (d.conn && /كابل/.test(d.conn)) return "🖥️";
-  return "📡";
+  const k = /iphone|android|galaxy|redmi|realme|oppo|vivo|xiaomi|huawei|honor|nokia|phone|samsung|poco|infinix|tecno/.test(n) ? "smartphone"
+    : /ipad|tab/.test(n) ? "tablet"
+    : /tv|bravia|roku|chromecast|firestick|shield/.test(n) ? "tv"
+    : /desktop|laptop|pc|macbook|imac|win|thinkpad|lenovo|dell|hp-|asus/.test(n) ? "laptop"
+    : /ps4|ps5|playstation|xbox|nintendo/.test(n) ? "gamepad"
+    : /printer|epson|canon|brother/.test(n) ? "printer"
+    : d.conn && /كابل/.test(d.conn) ? "monitor" : "router";
+  return ic(k);
 }
 const isAlwaysBlock = (r) => r.FilterMode === "NotAllowed" && String(r.Week) === "127" &&
   +r.StartHour === 0 && +r.StartMin === 0 && +r.EndHour === 23 && +r.EndMin === 59;
@@ -762,29 +828,15 @@ VIEWS.home = async (main) => {
   const wan = activeWan(dsl);
   const up = /up|showtime/i.test(line.Status || "");
   const online = net.list.filter((d) => d.online);
-  const mbps = (k) => (k ? (Number(k) / 1000).toFixed(1) : "—");
   const ssidOn = net.ssids.filter((s) => s.Enable === "1");
-
-  const hr = new Date().getHours();
-  const hello = hr < 12 ? "صباح الخير" : hr < 18 ? "أهلاً بيك" : "مساء الخير";
-  const statCard = (c, icon, ...kids) => h("div", { class: "card stat " + c }, h("span", { class: "stat-ico", html: icon }), ...kids);
   main.replaceChildren(
-    pageHead(hello + " 👋", "ملخص الراوتر في لمحة"),
-    h("div", { class: "grid cols-4" },
-      statCard("c1", ICONS.globe, h("span", { class: "label" }, "الإنترنت"),
-        h("span", { class: "value row" }, h("span", { class: "dot " + (up ? "ok" : "bad") }), up ? "متصل" : "مش متصل"),
-        h("span", { class: "sub" }, `تحميل ${mbps(line.Downstream_current_rate)} / رفع ${mbps(line.Upstream_current_rate)} ميجا`),
-        wan && wan.IPAddress ? h("span", { class: "sub" }, "IP خارجي: ", h("span", { class: "mono" }, wan.IPAddress)) : null),
-      statCard("c2", ICONS.devices, h("span", { class: "label" }, "أجهزة متصلة دلوقتي"),
-        countUp(h("span", { class: "value" }, online.length)),
-        h("span", { class: "sub" }, `${online.filter((d) => d.wifi).length} واي فاي · ${online.filter((d) => !d.wifi).length} كابل`)),
-      statCard("c3", ICONS.block, h("span", { class: "label" }, "أجهزة محظورة"),
-        countUp(h("span", { class: "value" }, net.list.filter((d) => d.blocked || d.kicked).length)),
-        h("span", { class: "sub" }, `${net.list.filter((d) => d.scheduled).length} عليهم مواعيد`)),
-      statCard("c4", ICONS.wifi, h("span", { class: "label" }, "شبكات الواي فاي"),
-        h("span", { class: "value", style: "font-size:18px" }, [...new Set(ssidOn.map((s) => s.ESSID))].join(" · ") || "مقفولة"),
-        h("span", { class: "sub" }, `${ssidOn.length} شغالة`))
-    ),
+    pageHead(greeting(), "ملخص الراوتر في لمحة"),
+    homeTop({
+      st: { online: up, down: Number(line.Downstream_current_rate) || 0, up: Number(line.Upstream_current_rate) || 0, ip: wan && wan.IPAddress, gen: "DSL" },
+      online: online.length, wifi: online.filter((d) => d.wifi).length, cable: online.filter((d) => !d.wifi).length,
+      blocked: net.list.filter((d) => d.blocked || d.kicked).length, blockedSub: `${net.list.filter((d) => d.scheduled).length} عليهم مواعيد`,
+      ssids: [...new Set(ssidOn.map((s) => s.ESSID))].join(" · ") || "مقفولة", ssidSub: `${ssidOn.length} شغالة`,
+    }),
     h("div", { class: "grid cols-2", style: "margin-top:16px" },
       h("div", { class: "card" },
         h("h3", null, "المتصلين دلوقتي", h("a", { class: "btn small sp", href: "#devices" }, "كل الأجهزة")),
@@ -792,16 +844,57 @@ VIEWS.home = async (main) => {
       h("div", { class: "card" },
         h("h3", null, "اختصارات"),
         h("div", { class: "quick-links" },
-          h("a", { class: "btn", href: "#devices" }, "🚫 احظر جهاز"),
-          h("a", { class: "btn", href: "#wifi" }, "🔑 غيّر باسورد الواي فاي"),
-          h("a", { class: "btn", href: "#schedule" }, "⏰ مواعيد النت للأطفال"),
-          h("a", { class: "btn", href: "#ports" }, "🔀 افتح بورت"),
-          h("a", { class: "btn", href: "#speed" }, "⚡ اختبر سرعة النت"),
-          h("button", { class: "btn danger-ghost", onclick: (e) => doReboot(e.currentTarget) }, "🔄 إعادة تشغيل الراوتر")))
+          h("a", { class: "btn", href: "#devices" }, [ic("block"), "احظر جهاز"]),
+          h("a", { class: "btn", href: "#wifi" }, [ic("key"), "غيّر باسورد الواي فاي"]),
+          h("a", { class: "btn", href: "#schedule" }, [ic("clock"), "مواعيد النت للأطفال"]),
+          h("a", { class: "btn", href: "#ports" }, [ic("ports"), "افتح بورت"]),
+          h("a", { class: "btn", href: "#speed" }, [ic("gauge"), "اختبر سرعة النت"]),
+          h("button", { class: "btn danger-ghost", onclick: (e) => doReboot(e.currentTarget) }, [ic("power"), "إعادة تشغيل الراوتر"])))
     ),
     h("div", { style: "margin-top:16px" }, liveCard())
   );
 };
+
+/* ---------- home page building blocks (shared by every router) ---------- */
+function greeting() { const hr = new Date().getHours(); return hr < 12 ? "صباح الخير" : hr < 18 ? "أهلاً بيك" : "مساء الخير"; }
+function sigBars(n, max = 5) {
+  n = Math.max(0, Math.min(max, n | 0));
+  return h("span", { class: "sig", title: `${n}/${max}` }, Array.from({ length: max }, (_, i) => h("i", { class: i < n ? "on" : "" })));
+}
+const fact = (k, v) => h("div", { class: "fact" }, h("span", null, k), h("b", null, v));
+const mbpsTxt = (k) => (k ? (Number(k) / 1000).toFixed(1) : "—");
+// st: {online, down, up (kbit/s), ip, gen, op, signal (0-5), used (bytes)}; any may be missing, st itself may be null
+function netHero(st) {
+  const head = h("div", { class: "hero-head" },
+    h("span", { class: "hero-label" }, ic("globe"), "الإنترنت"),
+    st ? h("span", { class: "status " + (st.online ? "ok" : "bad") }, h("span", { class: "dot" }), st.online ? "متصل" : "مش متصل") : null);
+  if (!st) return h("div", { class: "card hero" }, head, h("p", { class: "muted" }, "حالة الخط من صفحة الراوتر الأصلية"));
+  const speed = (icon, label, kb) => h("div", { class: "speed" },
+    h("span", { class: "speed-label" }, ic(icon), label),
+    h("span", { class: "speed-val" }, h("b", { class: "num" }, mbpsTxt(kb)), h("small", null, "ميجا")));
+  const facts = [
+    st.ip ? fact("IP خارجي", h("span", { class: "mono" }, st.ip)) : null,
+    st.gen || st.op ? fact("الشبكة", [st.gen, st.op].filter(Boolean).join(" · ")) : null,
+    st.signal ? fact("الإشارة", h("span", { class: "sig-wrap" }, sigBars(st.signal), h("span", { class: "num" }, st.signal + "/5"))) : null,
+    st.used ? fact("استهلاك الشهر", h("span", { class: "num" }, GB(st.used) + " جيجا")) : null,
+  ].filter(Boolean);
+  return h("div", { class: "card hero" + (st.online ? "" : " is-down") }, head,
+    h("div", { class: "speeds" }, speed("down", "تحميل", st.down), speed("up", "رفع", st.up)),
+    facts.length ? h("div", { class: "facts" }, facts) : null);
+}
+function miniStat(icon, label, value, sub, cls = "") {
+  return h("div", { class: "card stat " + cls },
+    h("div", { class: "stat-head" }, h("span", { class: "label" }, label), ic(icon, "stat-ic")),
+    value, sub ? h("span", { class: "sub" }, sub) : null);
+}
+// o: {st, online, wifi, cable, blocked, blockedSub, ssids, ssidSub}
+function homeTop(o) {
+  return h("div", { class: "bento" },
+    netHero(o.st),
+    miniStat("devices", "أجهزة متصلة دلوقتي", countUp(h("span", { class: "value num" }, o.online)), `${o.wifi} واي فاي · ${o.cable} كابل`),
+    miniStat("wifi", "شبكات الواي فاي", h("span", { class: "value value-text" }, o.ssids), o.ssidSub),
+    miniStat("block", "أجهزة محظورة", countUp(h("span", { class: "value num" }, o.blocked)), o.blockedSub, "slim"));
+}
 
 function miniDevice(d) {
   return h("div", { class: "device" + (d.blocked ? " blocked" : "") },
@@ -850,8 +943,8 @@ VIEWS.devices = async (main) => {
     const match = (d) => !q || [d.name, d.ip, d.mac, d.host].some((x) => String(x || "").toLowerCase().includes(q));
     const on = net.list.filter((d) => d.online && match(d));
     const off = net.list.filter((d) => !d.online && (d.blocked || d.kicked || d.statics.length || d.scheduled) && match(d));
-    listBox.replaceChildren(...(on.length ? on.map(deviceRow) : [h("div", { class: "empty" }, "مفيش أجهزة متصلة")]));
-    offBox.replaceChildren(...(off.length ? off.map(deviceRow) : [h("div", { class: "empty" }, "مفيش")]));
+    swapList(listBox, on.length ? on.map(deviceRow) : [h("div", { class: "empty" }, "مفيش أجهزة متصلة")]);
+    swapList(offBox, off.length ? off.map(deviceRow) : [h("div", { class: "empty" }, "مفيش")]);
   }
 
   function deviceRow(d) {
@@ -874,14 +967,14 @@ VIEWS.devices = async (main) => {
     }));
     if (d.statics.length) acts.push(act("فك تثبيت الـ IP", "ghost", async () => { for (const r of d.statics) await deleteInst("Localnet_LanMgrIpv4", "Localnet_LanMgrIpv4_DHCPStaticRule", r); toast("اتشال التثبيت", "ok"); }));
     else if (d.ip) acts.push(act("ثبّت الـ IP", "ghost", () => pinIp(d)));
-    return h("div", { class: "device" + (d.blocked || d.kicked ? " blocked" : "") },
+    return h("div", { class: "device" + (d.blocked || d.kicked ? " blocked" : ""), "data-key": d.mac },
       h("div", { class: "ico" }, devIcon(d)),
       h("div", null,
         h("div", { class: "name" }, d.name,
           h("button", { class: "rename", title: "سمّي الجهاز", onclick: async () => {
             const v = await formBox({ title: "اسم الجهاز", text: "الاسم ده بيتحفظ في المتصفح ده بس عشان تعرف الأجهزة.", fields: [{ name: "n", label: "الاسم", value: aliases()[d.mac] || d.host }] });
             if (v) { setAlias(d.mac, v.n); d.name = v.n || d.host || "جهاز بدون اسم"; paint(); }
-          } }, "✎"), badges),
+          } }, ic("pencil")), badges),
         h("div", { class: "meta" },
           d.ip ? h("span", { class: "mono" }, d.ip) : null, h("span", { class: "mono" }, d.mac),
           d.conn ? h("span", null, d.conn) : null, d.host && d.host !== d.name ? h("span", null, d.host) : null)),
@@ -890,15 +983,15 @@ VIEWS.devices = async (main) => {
 
   main.replaceChildren(
     pageHead("الأجهزة والحظر", "شوف مين متصل، واقطع النت أو اطرد أي جهاز بضغطة",
-      h("button", { class: "btn", onclick: (e) => busy(e.currentTarget, refresh) }, "⟳ تحديث")),
+      h("button", { class: "btn", onclick: (e) => busy(e.currentTarget, refresh) }, [ic("refresh"), "تحديث"])),
     h("div", { class: "card" },
-      h("h3", null, "🚫 حظر سريع بالـ IP أو الـ MAC"),
+      h("h3", null, [ic("block"), "حظر سريع بالـ IP أو الـ MAC"]),
       h("div", { class: "row" }, h("div", { style: "flex:1;min-width:220px" }, quick), quickBtn),
       h("p", { class: "hint", style: "margin-top:8px" }, "الحظر بيتعمل على الـ MAC بتاع الجهاز، فحتى لو الـ IP بتاعه اتغير هيفضل محظور.")),
     h("div", { class: "card" },
-      h("h3", null, "🟢 متصلين دلوقتي"),
+      h("h3", null, [h("span", { class: "live" }), "متصلين دلوقتي"]),
       h("div", { style: "margin-bottom:12px" }, filter), listBox),
-    h("div", { class: "card" }, h("h3", null, "⚪ أجهزة مش متصلة عليها قواعد"), offBox),
+    h("div", { class: "card" }, h("h3", null, [ic("wifiOff"), "أجهزة مش متصلة عليها قواعد"]), offBox),
     h("div", { class: "note info", style: "margin-top:16px" },
       "\"اقطع النت\" بيخلي الجهاز متصل بالشبكة من غير إنترنت، وبيشتغل على الواي فاي والكابل. \"اطرده من الواي فاي\" بيفصله من الواي فاي خالص.")
   );
@@ -957,11 +1050,11 @@ VIEWS.wifi = async (main) => {
         ["KeyPassphrase", key], ["Switch_KeyPassType", "0"],
         ["MasterAuthServerPort", ap.MasterAuthServerPort], ["MasterAuthServerSecret", ap.MasterAuthServerSecret],
         ["Switch_ServerSecret", "0"], ["MaxUserNum", max.value],
-      ], "اتحفظت إعدادات الشبكة ✅");
+      ], "اتحفظت إعدادات الشبكة");
       ap.ESSID = ess; psk.KeyPassphrase = key;
     }) }, "حفظ");
     return h("div", { class: "card" },
-      h("h3", null, "📶 ", ap.ESSID || ap.Alias, h("span", { class: "badge sp" }, ap.Alias), h("span", { class: "badge pri" }, secLabel(ap))),
+      h("h3", null, ic("wifi"), ap.ESSID || ap.Alias, h("span", { class: "badge sp" }, ap.Alias), h("span", { class: "badge pri" }, secLabel(ap))),
       h("div", { class: "row", style: "gap:22px;margin-bottom:12px" }, en, hide),
       h("div", { class: "form-grid" },
         h("label", null, "اسم الشبكة", name),
@@ -992,7 +1085,7 @@ VIEWS.wifi = async (main) => {
         h("div", { class: "form-actions" }, h("button", { class: "btn primary", onclick: (e) => busy(e.currentTarget, async () => {
           if (!(await confirmBox({ title: "تغيير إعدادات الراديو؟", text: "الواي فاي على التردد ده هيفصل ثواني ويرجع.", ok: "غيّر" }))) return;
           const v = Object.assign({}, c, { AutoChannelEnabled: ch.value === "auto" ? "1" : "0", Channel: ch.value === "auto" ? c.Channel : ch.value, BandWidth: bw.value, TxPower: tx.value });
-          await write(P, "Localnet_WlanBasicAd_WlanBasicAdConf", "Apply", keys.filter((k) => k in v).map((k) => [k, v[k]]), "اتحفظ ✅");
+          await write(P, "Localnet_WlanBasicAd_WlanBasicAdConf", "Apply", keys.filter((k) => k in v).map((k) => [k, v[k]]), "اتحفظ");
         }) }, "حفظ"))));
   }
 
@@ -1071,14 +1164,14 @@ VIEWS.schedule = async (main) => {
     await write("Internet_Parent_Ctrl", "ParentCtrl", "Apply", [
       ["Enable", "1"], ["_InstID", "-1"], ["ChildId", mac], ["Week", String(week)], ["Name", routerName(nameOf(mac), mac)],
       ["StartHour", sh.value], ["StartMin", sm.value], ["EndHour", eh.value], ["EndMin", em.value], ["FilterMode", "NotAllowed"],
-    ], "اتضافت المواعيد ✅");
+    ], "اتضافت المواعيد");
     route();
   }) }, "إضافة");
 
   main.replaceChildren(
     pageHead("مواعيد النت", "اقطع النت عن جهاز في أوقات معينة، زي وقت النوم أو المذاكرة"),
     h("div", { class: "card" }, h("h3", null, "القواعد الحالية"), table),
-    h("div", { class: "card" }, h("h3", null, "➕ قاعدة جديدة: النت يتقطع في الوقت ده"),
+    h("div", { class: "card" }, h("h3", null, [ic("plus"), "قاعدة جديدة: النت يتقطع في الوقت ده"]),
       h("div", { class: "form-grid" }, h("label", null, "الجهاز", devSel, macIn)),
       h("label", { style: "margin-top:12px" }, "الأيام", h("div", { class: "days", style: "margin-top:6px" }, dayBoxes)),
       h("div", { class: "form-grid", style: "margin-top:12px" },
@@ -1120,11 +1213,11 @@ VIEWS.lan = async (main) => {
   main.replaceChildren(
     pageHead("الشبكة و DHCP", "عنوان الراوتر، توزيع الـ IP، وتثبيت IP لجهاز"),
     cfgCard,
-    h("div", { class: "card" }, h("h3", null, "📌 أجهزة ليها IP ثابت"), staticRows,
+    h("div", { class: "card" }, h("h3", null, [ic("pin"), "أجهزة ليها IP ثابت"]), staticRows,
       h("div", { class: "form-grid", style: "margin-top:14px" }, h("label", null, "اختار جهاز", pick), h("label", null, "الاسم (إنجليزي)", sName), h("label", null, "MAC", sMac), h("label", null, "IP", sIp)),
       h("div", { class: "form-actions" }, h("button", { class: "btn primary", onclick: (e) => busy(e.currentTarget, async () => {
         if (!isMac(sMac.value)) throw new Error("الـ MAC مكتوب غلط"); if (!isIp(sIp.value)) throw new Error("الـ IP مكتوب غلط");
-        await write(P, "Localnet_LanMgrIpv4_DHCPStaticRule", "Apply", [["_InstID", "-1"], ["MACAddr", normMac(sMac.value)], ["IPAddr", sIp.value.trim()], ["Name", routerName(sName.value, sMac.value)]], "اتثبت ✅");
+        await write(P, "Localnet_LanMgrIpv4_DHCPStaticRule", "Apply", [["_InstID", "-1"], ["MACAddr", normMac(sMac.value)], ["IPAddr", sIp.value.trim()], ["Name", routerName(sName.value, sMac.value)]], "اتثبت");
         route();
       }) }, "إضافة"))),
     h("div", { class: "card" }, h("h3", null, "الأجهزة اللي خدت IP من الراوتر"),
@@ -1180,14 +1273,14 @@ VIEWS.ports = async (main) => {
     await PF([["Enable", "1"], ["_InstID", "-1"], ["RemoteHost", ""], ["RemoteHostEndRange", ""], ["AllInterface", ""], ["Interface", ""],
       ["Alias", alias.value.replace(/[^A-Za-z0-9_\-]/g, "").slice(0, 28) || "rule" + e1],
       ["Protocol", proto.value], ["InternalClient", client.value.trim()], ["ExternalPort", String(e1)], ["ExternalPortEndRange", String(e2)],
-      ["InternalPort", String(i1)], ["InternalPortEndRange", String(i2)]], "البورت اتفتح ✅");
+      ["InternalPort", String(i1)], ["InternalPortEndRange", String(i2)]], "البورت اتفتح");
     route();
   }) }, "افتح البورت");
 
   main.replaceChildren(
     pageHead("فتح البورتات", "وجّه بورت من النت لجهاز في البيت (كاميرات، سيرفر ألعاب…)"),
     h("div", { class: "card" }, h("h3", null, "البورتات المفتوحة"), list),
-    h("div", { class: "card" }, h("h3", null, "➕ فتح بورت جديد"), hostsList,
+    h("div", { class: "card" }, h("h3", null, [ic("plus"), "فتح بورت جديد"]), hostsList,
       h("div", { class: "form-grid" }, h("label", null, "الاسم (إنجليزي)", alias), h("label", null, "البروتوكول", proto),
         h("label", null, "البورت الخارجي", ext), h("label", null, "لحد بورت (لو رينج)", extEnd),
         h("label", null, "IP الجهاز", client), h("label", null, "البورت على الجهاز", inPort)),
@@ -1215,7 +1308,7 @@ VIEWS.internet = async (main) => {
   const dur = (s) => { s = Number(s); if (!s) return "—"; const d = Math.floor(s / 86400), hh = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60); return `${d ? d + " يوم " : ""}${hh} ساعة ${m} دقيقة`; };
   main.replaceChildren(
     pageHead("الإنترنت", "حالة خط الـ DSL وجودة الإشارة",
-      h("button", { class: "btn", onclick: route }, "⟳ تحديث")),
+      h("button", { class: "btn", onclick: route }, [ic("refresh"), "تحديث"])),
     h("div", { class: "grid cols-4" },
       h("div", { class: "card stat" }, h("span", { class: "label" }, "الحالة"), h("span", { class: "value row" }, h("span", { class: "dot " + (up ? "ok" : "bad") }), up ? "متصل" : (l.Status || "—"))),
       h("div", { class: "card stat" }, h("span", { class: "label" }, "سرعة التحميل"), h("span", { class: "value" }, mb(l.Downstream_current_rate)), h("span", { class: "sub" }, "أقصى للخط: " + mb(l.Downstream_max_rate))),
@@ -1249,7 +1342,7 @@ async function doReboot(btn) {
   });
 }
 function rebootWait(msg) {
-  modal((card) => card.append(h("h3", null, "⏳ لحظة"), h("p", { class: "muted" }, msg), spinner()));
+  modal((card) => card.append(h("h3", null, "لحظة"), h("p", { class: "muted" }, msg), spinner()));
   setTimeout(() => { $("#modal").classList.add("hidden"); showLogin("لو الراوتر رجع، سجل دخول تاني."); }, 100000);
 }
 
@@ -1260,7 +1353,7 @@ VIEWS.system = async (main) => {
   const fwInst = objs(fw, "FirewallConf")[0];
 
   const oldPw = pwInput(""), newPw = pwInput(""), newPw2 = pwInput("");
-  const accCard = acc ? h("div", { class: "card" }, h("h3", null, "🔐 باسورد دخول الراوتر"),
+  const accCard = acc ? h("div", { class: "card" }, h("h3", null, [ic("lock"), "باسورد دخول الراوتر"]),
     h("div", { class: "form-grid" }, h("label", null, "اسم المستخدم", h("input", { value: acc.Username, disabled: true })),
       h("label", null, "الباسورد الحالي", oldPw), h("label", null, "الباسورد الجديد", newPw), h("label", null, "تأكيد الجديد", newPw2)),
     h("div", { class: "form-actions" }, h("button", { class: "btn primary", onclick: (e) => busy(e.currentTarget, async () => {
@@ -1269,7 +1362,7 @@ VIEWS.system = async (main) => {
       if (b.length < 8) throw new Error("الباسورد الجديد لازم 8 حروف على الأقل");
       if (b !== newPw2.input.value) throw new Error("الباسورد الجديد مش زي التأكيد");
       if (/[^\x21-\x7e]/.test(b)) throw new Error("استخدم حروف إنجليزي وأرقام ورموز بس");
-      await write("ManagDiag_AccountManag", "accountManag", "Apply", [["_InstID", acc._InstID], ["Right", acc.Right], ["Username", acc.Username], ["Password", a], ["NewPassword", b]], "الباسورد اتغير ✅ استخدمه المرة الجاية");
+      await write("ManagDiag_AccountManag", "accountManag", "Apply", [["_InstID", acc._InstID], ["Right", acc.Right], ["Username", acc.Username], ["Password", a], ["NewPassword", b]], "الباسورد اتغير، استخدمه المرة الجاية");
       oldPw.input.value = newPw.input.value = newPw2.input.value = "";
     }) }, "غيّر الباسورد"))) : null;
 
@@ -1282,11 +1375,11 @@ VIEWS.system = async (main) => {
   let pcDev = null;
   if (links.lanIp) { try { pcDev = (await loadNet()).list.find((d) => d.ip === links.lanIp) || null; } catch (e) { if (e.message === "login") throw e; } }
   const pinRow = !pcDev ? null : pcDev.statics.length
-    ? h("div", { class: "hint" }, `✅ IP الكمبيوتر (${links.lanIp}) متثبت، فاللينك مش هيتغير.`)
+    ? h("div", { class: "hint" }, `IP الكمبيوتر (${links.lanIp}) متثبت، فاللينك مش هيتغير.`)
     : h("div", { class: "row", style: "margin-top:6px" },
-        h("span", { class: "hint" }, `⚠️ IP الكمبيوتر (${links.lanIp}) ممكن يتغير، ولو اتغير لينك الموبايل هيبطل. ثبّته مرة واحدة:`),
+        h("span", { class: "hint" }, `IP الكمبيوتر (${links.lanIp}) ممكن يتغير، ولو اتغير لينك الموبايل هيبطل. ثبّته مرة واحدة:`),
         h("button", { class: "btn small", onclick: (e) => busy(e.currentTarget, async () => { if (await pinIp(pcDev)) route(); }) }, "ثبّت IP الكمبيوتر"));
-  const phoneCard = links.lan ? h("div", { class: "card" }, h("h3", null, "📲 افتح اللوحة من الموبايل"),
+  const phoneCard = links.lan ? h("div", { class: "card" }, h("h3", null, [ic("smartphone"), "افتح اللوحة من الموبايل"]),
     links.phone ? linkRow("لينك الموبايل (نفس موقع GitHub):", links.phone,
       "ابعته لموبايلك وافتحه وانت على واي فاي البيت، وضيفه على الشاشة الرئيسية. أول مرة هيطلب منك تفتح رابط تاني وتدوس Advanced وبعدين Proceed، مرة واحدة بس.") : null,
     linkRow(links.phone ? "أو افتح البرنامج على طول:" : "وانت على واي فاي البيت افتح:", links.lan, "الكمبيوتر لازم يكون شغال والبرنامج الصغير شغال عليه."),
@@ -1296,18 +1389,18 @@ VIEWS.system = async (main) => {
     pageHead("الصيانة والأمان"),
     phoneCard,
     h("div", { class: "grid cols-2" },
-      h("div", { class: "card" }, h("h3", null, "🔄 إعادة التشغيل"), h("p", { class: "muted" }, "بيحل مشاكل كتير لما النت يبقى بطيء أو بيقطع."),
+      h("div", { class: "card" }, h("h3", null, [ic("power"), "إعادة التشغيل"]), h("p", { class: "muted" }, "بيحل مشاكل كتير لما النت يبقى بطيء أو بيقطع."),
         h("button", { class: "btn danger", onclick: (e) => doReboot(e.currentTarget) }, "إعادة تشغيل الراوتر")),
-      h("div", { class: "card" }, h("h3", null, "⚠️ ضبط المصنع"), h("p", { class: "muted" }, "بيمسح كل الإعدادات، وهتحتاج تظبط النت والواي فاي من الأول."),
+      h("div", { class: "card" }, h("h3", null, [ic("alert"), "ضبط المصنع"]), h("p", { class: "muted" }, "بيمسح كل الإعدادات، وهتحتاج تظبط النت والواي فاي من الأول."),
         h("button", { class: "btn danger-ghost", onclick: async (e) => {
           if (!(await confirmBox({ title: "ضبط المصنع؟", text: "كل حاجة هتتمسح: باسورد الواي فاي، الحظر، البورتات، وإعدادات النت. مفيش رجوع.", ok: "امسح كل حاجة", danger: true, typeToConfirm: "امسح" }))) return;
           await busy(e.currentTarget, async () => { await write("ManagDiag_DeviceManag", "deviceManag", "Reset", []); rebootWait("الراوتر بيرجع لإعدادات المصنع… ده بياخد كام دقيقة. بعدها ادخل بالباسورد اللي على ضهر الراوتر."); });
         } }, "رجّع الراوتر لضبط المصنع"))),
     accCard,
-    lt ? h("div", { class: "card" }, h("h3", null, "⏱️ الخروج التلقائي من صفحة الراوتر"),
+    lt ? h("div", { class: "card" }, h("h3", null, [ic("timer"), "الخروج التلقائي من صفحة الراوتر"]),
       h("p", { class: "muted" }, "اللوحة دي بتفضل داخلة طول ما هي مفتوحة، فالإعداد ده بيفرق بس في صفحة الراوتر الأصلية."),
       smartForm({ page: "ManagDiag_LoginTimeout", lua: "ManagDiag_LoginTimeout", inst: lt, noInstId: true })) : null,
-    fwInst ? h("div", { class: "card" }, h("h3", null, "🛡️ الجدار الناري"), smartForm({ page: "Internet_Security_Firewall", lua: "FirewallConf", inst: fwInst })) : null,
+    fwInst ? h("div", { class: "card" }, h("h3", null, [ic("shield"), "الجدار الناري"]), smartForm({ page: "Internet_Security_Firewall", lua: "FirewallConf", inst: fwInst })) : null,
     h("div", { class: "card" }, h("h3", null, "أدوات تانية"),
       h("div", { class: "row" }, [["Internet_Security_SecFilter", "فلترة المواقع والـ IP"], ["Internet_Security_LocalServiceCtl", "التحكم في الخدمات"], ["ManagDiag_LogManag", "السجلات"], ["ManagDiag_arpTable", "جدول ARP"], ["ManagDiag_macTable", "جدول MAC"], ["ManagDiag_RemoteManag", "TR-069"], ["ManagDiag_StatusManag", "معلومات الجهاز"]]
         .map(([p, t]) => h("a", { class: "btn", href: "#page/" + p }, t))))
@@ -1316,19 +1409,19 @@ VIEWS.system = async (main) => {
 
 /* ---------------- generic: every page of the router ---------------- */
 const CATALOG = [
-  ["🌐 الإنترنت", [
+  ["الإنترنت", [
     ["Internet_AdminInternetStatus_DSL", "حالة الـ DSL"], ["Internet_Dsl", "WAN وإعدادات الخط"], ["Internet_InternetStatus_Internet3GStatus", "3G"],
     ["Internet_QoS_Basic", "QoS عام"], ["Internet_QoS_type", "QoS تصنيف"], ["Internet_QoS_Congestion", "QoS الزحمة"], ["Internet_QoS_speed", "QoS تحديد السرعة"],
     ["Internet_Security_Firewall", "الجدار الناري"], ["Internet_Security_SecFilter", "الفلاتر (مواقع / IP)"], ["Internet_Security_LocalServiceCtl", "التحكم في الخدمات"], ["Internet_Alg", "ALG"],
     ["app_ipmapping_conf", "IP Mapping"], ["Internet_Dmz", "DMZ"], ["Internet_PortForwarding", "Port Forwarding"],
     ["Internet_Parent_Ctrl", "التحكم الأبوي"], ["Internet_Ddns", "DDNS"], ["Internet_sntp", "الوقت SNTP"], ["Internet_PortBinding", "Port Binding"],
     ["Internet_IGMP", "Multicast"], ["Internet_Tunnel_4in6Status", "DSLite"]]],
-  ["🏠 الشبكة المحلية", [
+  ["الشبكة المحلية", [
     ["Localnet_LocalnetStatusAd", "الحالة والأجهزة"], ["Localnet_WlanBasicAd", "WLAN أساسي"], ["Localnet_WlanAdvanced", "WLAN متقدم (فلتر MAC)"],
     ["Localnet_PublicWifi", "Public WiFi"], ["Localnet_LocalWLAN_WDS", "WDS"], ["Localnet_LocalWLAN_WPS", "WPS"], ["Localnet_WLAN_Radar", "WLAN Radar"],
     ["Localnet_LanMgrIpv4", "LAN و DHCP"], ["Localnet_RouteIpv4", "Routing IPv4"], ["Localnet_RouteIpv6", "Routing IPv6"],
     ["Localnet_ftp", "FTP"], ["Internet_UPnP", "UPnP"], ["Localnet_DMS", "DMS"], ["Localnet_Dns_Server", "DNS"]]],
-  ["⚙️ الإدارة والتشخيص", [
+  ["الإدارة والتشخيص", [
     ["ManagDiag_StatusManag", "معلومات الجهاز"], ["ManagDiag_AccountManag", "الحسابات"], ["ManagDiag_LoginTimeout", "مهلة الدخول"],
     ["ManagDiag_DeviceManag", "إدارة النظام"], ["ManagDiag_MirroManag", "Mirror"], ["ManagDiag_RemoteManag", "TR-069"],
     ["ManagDiag_LogManag", "السجلات"], ["ManagDiag_DiagnosisManag", "التشخيص"], ["ManagDiag_arpTable", "جدول ARP"],
@@ -1369,14 +1462,14 @@ VIEWS.page = async (main, page) => {
       });
       if (multi) {
         const tmpl = {}; for (const k of Object.keys(items[0])) tmpl[k] = k === "_InstID" ? "-1" : "";
-        card.append(h("details", { class: "obj" }, h("summary", null, "➕ إضافة عنصر جديد"),
+        card.append(h("details", { class: "obj" }, h("summary", null, [ic("plus"), "إضافة عنصر جديد"]),
           h("div", { class: "body" }, smartForm({ page, lua, inst: tmpl, isNew: true, onDone: route }))));
       }
     }
     blocks.push(card);
   }
   main.replaceChildren(
-    pageHead(pageTitle(page), page, h("a", { class: "btn", href: "#all" }, "→ رجوع"), h("button", { class: "btn", onclick: route }, "⟳ تحديث")),
+    pageHead(pageTitle(page), page, h("a", { class: "btn", href: "#all" }, [ic("back", "ic-flip"), "رجوع"]), h("button", { class: "btn", onclick: route }, [ic("refresh"), "تحديث"])),
     ...(blocks.length ? blocks : [h("div", { class: "card empty" }, "الصفحة دي مفيهاش إعدادات تتقري")])
   );
 };
@@ -1402,7 +1495,7 @@ function smartForm({ page, lua, inst, order, hide = [], deletable = false, isNew
     if (beforeSave && !(await beforeSave(v))) return;
     const f = noInstId ? [] : [["_InstID", inst._InstID ?? ""]];
     for (const k of keys) f.push([k, v[k]]);
-    await write(page, lua, "Apply", f, isNew ? "اتضاف ✅" : "اتحفظ ✅");
+    await write(page, lua, "Apply", f, isNew ? "اتضاف" : "اتحفظ");
     Object.assign(inst, v);
     if (onDone && isNew) onDone();
   }) }, isNew ? "إضافة" : "حفظ");
@@ -1608,7 +1701,6 @@ const GB = (b) => (Number(b) / 1073741824).toFixed(1);   // same unit as the pla
 // ZTE sends SMS and USSD text as hex UTF-16 ("0645006E" ...); anything else is returned as is
 const ucs2 = (s) => (/^([0-9a-f]{4})+$/i.test(s) && s.length >= 4
   ? s.match(/.{4}/g).map((x) => String.fromCharCode(parseInt(x, 16))).join("") : s);
-const bars = (n) => "▂▄▆█▉".slice(0, Math.max(0, Math.min(5, n))) + " " + n + "/5";
 DRIVERS["huawei-lte"] = (() => {
   const XH = { "X-Requested-With": "XMLHttpRequest" };
   let toks = [];
@@ -1734,8 +1826,7 @@ DRIVERS["huawei-lte"] = (() => {
         ip,
         down: (Number(t.CurrentDownloadRate) * 8) / 1000 || 0,
         up: (Number(t.CurrentUploadRate) * 8) / 1000 || 0,
-        lines: [[gen, plmn.ShortName || plmn.FullName, sig ? "إشارة " + bars(sig) : ""].filter(Boolean).join(" · "),
-          used ? "استهلاك الشهر: " + GB(used) + " جيجا" : ""],
+        gen, op: plmn.ShortName || plmn.FullName || "", signal: sig, used,
       };
     },
     async devices() {
@@ -1880,8 +1971,7 @@ DRIVERS["zte-4g"] = (() => {
         ip: s.wan_ipaddr || "",
         down: (Number(s.realtime_rx_thrpt) * 8) / 1000 || 0,
         up: (Number(s.realtime_tx_thrpt) * 8) / 1000 || 0,
-        lines: [[gen, s.network_provider, sig ? "إشارة " + bars(sig) : ""].filter(Boolean).join(" · "),
-          used ? "استهلاك الشهر: " + GB(used) + " جيجا" : ""],
+        gen, op: s.network_provider || "", signal: sig, used,
       };
     },
     async devices() {
@@ -1948,8 +2038,8 @@ DRIVERS["zte-4g"] = (() => {
 
 /* ================= simple views (routers other than the new ZTE) =================
  * Built only on the driver interface:
- *   name, login(u,pw), logout(), check(), status() -> {online, ip, down, up, lines}  (kbit/s, any may be missing;
- *   lines: extra short texts for the internet card, e.g. 4G signal and this month's usage)
+ *   name, login(u,pw), logout(), check(), status() -> {online, ip, down, up, gen, op, signal, used}
+ *   (down/up in kbit/s, gen "4G", op = operator, signal 0-5, used = this month's bytes; any may be missing)
  *   devices() -> [{mac, ip, name, online, wifi, conn, blocked}]
  *   wifi() -> [{id, band, ssid, enabled, password}]      setWifi(id, {ssid, password, enabled})
  *   reboot()      optional: block(dev), unblock(dev) */
@@ -1959,14 +2049,14 @@ const kb2mb = (k) => (k ? (Number(k) / 1000).toFixed(1) : "—");
 function devName(d) { return aliases()[d.mac] || d.name || "جهاز بدون اسم"; }
 function simpleDevice(d, actions) {
   const name = devName(d);
-  return h("div", { class: "device" + (d.blocked ? " blocked" : "") },
+  return h("div", { class: "device" + (d.blocked ? " blocked" : ""), "data-key": d.mac || d.ip || name },
     h("div", { class: "ico" }, devIcon({ host: name, conn: d.conn || "" })),
     h("div", null,
       h("div", { class: "name" }, name, d.blocked ? h("span", { class: "badge bad" }, "محظور") : null,
         h("button", { class: "rename", title: "سمّي الجهاز", onclick: async () => {
           const v = await formBox({ title: "اسم الجهاز", text: "الاسم ده بيتحفظ في المتصفح ده بس عشان تعرف الأجهزة.", fields: [{ name: "n", label: "الاسم", value: name }] });
           if (v) { setAlias(d.mac, v.n); route(); }
-        } }, "✎")),
+        } }, ic("pencil"))),
       h("div", { class: "meta" }, d.ip ? h("span", { class: "mono" }, d.ip) : null, d.mac ? h("span", { class: "mono" }, d.mac) : null,
         d.conn ? h("span", null, d.conn) : null)),
     h("div", { class: "acts" }, actions || []));
@@ -1979,28 +2069,15 @@ SIMPLE.home = async (main) => {
   const usage = DRV.usage ? await soft(dcall(() => DRV.usage())) : null;
   const plan = myPlan(usage);
   const online = devs.filter((d) => d.online !== false);
-  const hr = new Date().getHours();
-  const statCard = (c, icon, ...kids) => h("div", { class: "card stat " + c }, h("span", { class: "stat-ico", html: icon }), ...kids);
   const on = wl.filter((w) => w.enabled);
   main.replaceChildren(
-    pageHead((hr < 12 ? "صباح الخير" : hr < 18 ? "أهلاً بيك" : "مساء الخير") + " 👋", "ملخص الراوتر في لمحة"),
-    h("div", { class: "grid cols-4" },
-      statCard("c1", ICONS.globe, h("span", { class: "label" }, "الإنترنت"),
-        st ? h("span", { class: "value row" }, h("span", { class: "dot " + (st.online ? "ok" : "bad") }), st.online ? "متصل" : "مش متصل")
-          : h("span", { class: "value", style: "font-size:18px" }, "—"),
-        st ? null : h("span", { class: "sub" }, "حالة الخط من صفحة الراوتر الأصلية"),
-        st && (st.down || st.up) ? h("span", { class: "sub" }, `تحميل ${kb2mb(st.down)} / رفع ${kb2mb(st.up)} ميجا`) : null,
-        st && st.ip ? h("span", { class: "sub" }, "IP خارجي: ", h("span", { class: "mono" }, st.ip)) : null,
-        ...(st && st.lines ? st.lines.filter(Boolean).map((l) => h("span", { class: "sub" }, l)) : [])),
-      statCard("c2", ICONS.devices, h("span", { class: "label" }, "أجهزة متصلة دلوقتي"),
-        countUp(h("span", { class: "value" }, online.length)),
-        h("span", { class: "sub" }, `${online.filter((d) => d.wifi).length} واي فاي · ${online.filter((d) => d.wifi === false).length} كابل`)),
-      statCard("c3", ICONS.block, h("span", { class: "label" }, "أجهزة محظورة"),
-        countUp(h("span", { class: "value" }, devs.filter((d) => d.blocked).length)),
-        h("span", { class: "sub" }, DRV.block ? "من صفحة الأجهزة" : "الحظر لسه مش متاح للراوتر ده")),
-      statCard("c4", ICONS.wifi, h("span", { class: "label" }, "شبكات الواي فاي"),
-        h("span", { class: "value", style: "font-size:18px" }, [...new Set(on.map((w) => w.ssid))].join(" · ") || (wl.length ? "مقفولة" : "—")),
-        h("span", { class: "sub" }, DRV.wifi ? `${on.length} شغالة` : "من صفحة الراوتر الأصلية"))),
+    pageHead(greeting(), "ملخص الراوتر في لمحة"),
+    homeTop({
+      st, online: online.length, wifi: online.filter((d) => d.wifi).length, cable: online.filter((d) => d.wifi === false).length,
+      blocked: devs.filter((d) => d.blocked).length, blockedSub: DRV.block ? "من صفحة الأجهزة" : "الحظر لسه مش متاح للراوتر ده",
+      ssids: [...new Set(on.map((w) => w.ssid))].join(" · ") || (wl.length ? "مقفولة" : "—"),
+      ssidSub: DRV.wifi ? `${on.length} شغالة` : "من صفحة الراوتر الأصلية",
+    }),
     h("div", { class: "grid cols-2", style: "margin-top:16px" },
       h("div", { class: "card" },
         h("h3", null, "المتصلين دلوقتي", h("a", { class: "btn small sp", href: "#devices" }, "كل الأجهزة")),
@@ -2008,15 +2085,15 @@ SIMPLE.home = async (main) => {
       h("div", { class: "card" },
         h("h3", null, "اختصارات"),
         h("div", { class: "quick-links" },
-          h("a", { class: "btn", href: "#devices" }, "📱 الأجهزة المتصلة"),
-          DRV.wifi ? h("a", { class: "btn", href: "#wifi" }, DRV.setWifi ? "🔑 غيّر باسورد الواي فاي" : "🔑 اعرف باسورد الواي فاي") : null,
-          usage || DRV.sms ? h("a", { class: "btn", href: "#plan" }, "📦 الباقة والرسايل") : null,
-          h("a", { class: "btn", href: "#speed" }, "⚡ اختبر سرعة النت"),
-          DRV.reboot ? h("button", { class: "btn danger-ghost", onclick: (e) => simpleReboot(e.currentTarget) }, "🔄 إعادة تشغيل الراوتر") : null,
-          h("button", { class: "btn", onclick: leaveToRouter }, "↩️ صفحة الراوتر الأصلية")))),
+          h("a", { class: "btn", href: "#devices" }, [ic("devices"), "الأجهزة المتصلة"]),
+          DRV.wifi ? h("a", { class: "btn", href: "#wifi" }, DRV.setWifi ? [ic("key"), "غيّر باسورد الواي فاي"] : [ic("key"), "اعرف باسورد الواي فاي"]) : null,
+          usage || DRV.sms ? h("a", { class: "btn", href: "#plan" }, [ic("package"), "الباقة والرسايل"]) : null,
+          h("a", { class: "btn", href: "#speed" }, [ic("gauge"), "اختبر سرعة النت"]),
+          DRV.reboot ? h("button", { class: "btn danger-ghost", onclick: (e) => simpleReboot(e.currentTarget) }, [ic("power"), "إعادة تشغيل الراوتر"]) : null,
+          h("button", { class: "btn", onclick: leaveToRouter }, [ic("undo"), "صفحة الراوتر الأصلية"])))),
     h("div", { class: "grid " + (usage ? "cols-2" : ""), style: "margin-top:16px" },
       liveCard(),
-      usage ? (planCard(usage, plan, true) || h("div", { class: "card" }, h("h3", null, "📦 الباقة"),
+      usage ? (planCard(usage, plan, true) || h("div", { class: "card" }, h("h3", null, [ic("package"), "الباقة"]),
         h("p", { class: "muted" }, "اتصرف الشهر ده: ", h("b", null, (usage.used / 1073741824).toFixed(1) + " جيجا")),
         h("a", { class: "btn primary", href: "#plan" }, "اكتب حجم باقتك عشان تعرف فاضل كام"))) : null)
   );
@@ -2046,14 +2123,14 @@ SIMPLE.devices = async (main) => {
     const match = (d) => !q || [devName(d), d.ip, d.mac].some((x) => String(x || "").toLowerCase().includes(q));
     const on = devs.filter((d) => d.online !== false && match(d));
     const off = devs.filter((d) => d.online === false && d.blocked && match(d));
-    listBox.replaceChildren(...(on.length ? on.map((d) => simpleDevice(d, actions(d))) : [h("div", { class: "empty" }, "مفيش أجهزة متصلة")]));
-    offBox.replaceChildren(...(off.length ? off.map((d) => simpleDevice(d, actions(d))) : [h("div", { class: "empty" }, "مفيش")]));
+    swapList(listBox, on.length ? on.map((d) => simpleDevice(d, actions(d))) : [h("div", { class: "empty" }, "مفيش أجهزة متصلة")]);
+    swapList(offBox, off.length ? off.map((d) => simpleDevice(d, actions(d))) : [h("div", { class: "empty" }, "مفيش")]);
   }
   main.replaceChildren(
     pageHead("الأجهزة", DRV.block ? "شوف مين متصل، واحظر أي جهاز بضغطة" : "شوف مين متصل بالراوتر",
-      h("button", { class: "btn", onclick: (e) => busy(e.currentTarget, refresh) }, "⟳ تحديث")),
-    h("div", { class: "card" }, h("h3", null, "🟢 متصلين دلوقتي"), h("div", { style: "margin-bottom:12px" }, filter), listBox),
-    DRV.block ? h("div", { class: "card" }, h("h3", null, "⚪ أجهزة محظورة مش متصلة"), offBox) : null,
+      h("button", { class: "btn", onclick: (e) => busy(e.currentTarget, refresh) }, [ic("refresh"), "تحديث"])),
+    h("div", { class: "card" }, h("h3", null, [h("span", { class: "live" }), "متصلين دلوقتي"]), h("div", { style: "margin-bottom:12px" }, filter), listBox),
+    DRV.block ? h("div", { class: "card" }, h("h3", null, [ic("wifiOff"), "أجهزة محظورة مش متصلة"]), offBox) : null,
     DRV.block ? null : h("div", { class: "note info", style: "margin-top:16px" }, "الحظر لسه مش متاح للراوتر ده في اللوحة. تقدر تعمله من صفحة الراوتر الأصلية (من الصيانة > افتح صفحة الراوتر الأصلية).")
   );
   await refresh();
@@ -2081,7 +2158,7 @@ SIMPLE.wifi = async (main) => {
       toast("اتحفظت إعدادات الواي فاي", "ok");
     }) }, "حفظ");
     return h("div", { class: "card" },
-      h("h3", null, "📶 " + (w.band || "واي فاي"), h("span", { class: "badge sp " + (w.enabled ? "ok" : "") }, w.enabled ? "شغالة" : "مقفولة")),
+      h("h3", null, ic("wifi"), w.band || "واي فاي", h("span", { class: "badge sp " + (w.enabled ? "ok" : "") }, w.enabled ? "شغالة" : "مقفولة")),
       h("div", { class: "form-grid" }, h("label", null, "اسم الشبكة", ssid),
         DRV.wifiPassword === false ? null : h("label", null, "الباسورد", pw)),
       h("div", { style: "margin-top:12px" }, en),
@@ -2104,15 +2181,15 @@ SIMPLE.system = async (main) => {
   main.replaceChildren(
     pageHead("الصيانة", "معلومات الراوتر وإعادة التشغيل"),
     h("div", { class: "grid cols-2" },
-      h("div", { class: "card" }, h("h3", null, "ℹ️ الراوتر"),
+      h("div", { class: "card" }, h("h3", null, [ic("info"), "الراوتر"]),
         h("p", null, "النوع: ", h("b", null, DRV.name)),
         h("p", null, "العنوان: ", h("span", { class: "mono" }, location.host)),
         h("div", { class: "note info" }, "الراوتر ده مدعوم في اللوحة بالأساسيات بس. باقي الإعدادات من صفحة الراوتر الأصلية."),
         DRV.beta ? h("div", { class: "note", style: "margin-top:10px" }, "الدعم ده لسه تجريبي ومتجربش على راوتر حقيقي من النوع ده. لو حاجة مشتغلتش، ابعت صورة الرسالة في صفحة الاقتراحات على GitHub.") : null),
-      h("div", { class: "card" }, h("h3", null, "🛠️ أدوات"),
+      h("div", { class: "card" }, h("h3", null, [ic("wrench"), "أدوات"]),
         h("div", { class: "quick-links" },
-          DRV.reboot ? h("button", { class: "btn danger-ghost", onclick: (e) => simpleReboot(e.currentTarget) }, "🔄 إعادة تشغيل الراوتر") : null,
-          h("button", { class: "btn", onclick: leaveToRouter }, "↩️ افتح صفحة الراوتر الأصلية"))))
+          DRV.reboot ? h("button", { class: "btn danger-ghost", onclick: (e) => simpleReboot(e.currentTarget) }, [ic("power"), "إعادة تشغيل الراوتر"]) : null,
+          h("button", { class: "btn", onclick: leaveToRouter }, [ic("undo"), "افتح صفحة الراوتر الأصلية"]))))
   );
 };
 
@@ -2161,7 +2238,7 @@ function liveCard() {
   const a = [], b = [];
   let running = false, timer = null, warmed = false;
   const card = h("div", { class: "card live-card" },
-    h("h3", null, useRate ? "📈 سرعة النت دلوقتي" : "📈 جودة النت دلوقتي", h("span", { class: "badge sp ok" }, h("span", { class: "live" }), " مباشر")),
+    h("h3", null, ic("activity"), useRate ? "سرعة النت دلوقتي" : "جودة النت دلوقتي", h("span", { class: "badge sp ok" }, h("span", { class: "live" }), " مباشر")),
     label, cv,
     h("div", { class: "legend" }, useRate
       ? [h("span", { class: "k1" }, "تحميل"), h("span", { class: "k2" }, "رفع")]
@@ -2183,7 +2260,7 @@ function liveCard() {
       }
       if (a.length > 60) a.shift();
       if (b.length > 60) b.shift();
-      drawSpark(cv, useRate ? [a, b] : [a], ["--primary", "--ok"]);
+      drawSpark(cv, useRate ? [a, b] : [a], ["--primary", "--chart-2"]);
     } catch (e) { if (e.message === "login") clearInterval(timer); else label.textContent = "مش قادر أوصل للنت دلوقتي"; }
     running = false;
   }
@@ -2281,10 +2358,10 @@ TOOLS.speed = async (main) => {
       const d = await stDown(8, (v) => { big.textContent = fmtMb(v); trace.push(v); if (trace.length > 60) trace.shift(); drawSpark(cv, [trace], ["--primary"]); });
       dv.textContent = fmtMb(d) + " Mbps";
       phase.textContent = "بيقيس سرعة الرفع…"; trace.length = 0;
-      const u = await stUp(6, (v) => { big.textContent = fmtMb(v); trace.push(v); if (trace.length > 60) trace.shift(); drawSpark(cv, [trace], ["--ok"]); });
+      const u = await stUp(6, (v) => { big.textContent = fmtMb(v); trace.push(v); if (trace.length > 60) trace.shift(); drawSpark(cv, [trace], ["--chart-2"]); });
       uv.textContent = fmtMb(u) + " Mbps";
       big.textContent = fmtMb(d);
-      phase.textContent = d >= 25 ? "النت سريع ✅ يكفي فيديو 4K وألعاب أونلاين" : d >= 8 ? "النت كويس 👍 يكفي فيديو HD ومكالمات فيديو" : d >= 3 ? "النت مقبول، الفيديو هيشتغل بجودة متوسطة" : "النت بطيء ⚠️ جرب تقرّب من الراوتر أو تعمل ريستارت";
+      phase.textContent = d >= 25 ? "النت سريع: يكفي فيديو 4K وألعاب أونلاين" : d >= 8 ? "النت كويس: يكفي فيديو HD ومكالمات فيديو" : d >= 3 ? "النت مقبول، الفيديو هيشتغل بجودة متوسطة" : "النت بطيء. جرب تقرّب من الراوتر أو تعمل ريستارت";
       const rec = { d, u, p, t: Date.now() };
       lsSet("rpSpeedLast", rec); lastBox.textContent = lastTxt(rec);
     } catch (e) { phase.textContent = e.message || "حصلت مشكلة في الاختبار"; big.textContent = "—"; }
@@ -2328,7 +2405,7 @@ function strengthMeter(inp, canGen) {
   const bar = h("div", { class: "pw-bar" }, h("i"), h("i"), h("i"), h("i"));
   const txt = h("span", { class: "pw-txt" });
   const box = h("div", { class: "pw-meter" }, bar, txt,
-    canGen ? h("button", { type: "button", class: "btn small", onclick: () => { inp.value = genPassword(); inp.type = "text"; upd(); inp.dispatchEvent(new Event("input")); } }, "🎲 اعمل باسورد قوي") : null);
+    canGen ? h("button", { type: "button", class: "btn small", onclick: () => { inp.value = genPassword(); inp.type = "text"; upd(); inp.dispatchEvent(new Event("input")); } }, [ic("sparkles"), "اعمل باسورد قوي"]) : null);
   function upd() {
     const s = pwStrength(inp.value);
     box.dataset.s = s.score;
@@ -2370,7 +2447,7 @@ function planCard(u, plan, compact) {
   const s = planSummary(u, plan);
   if (!s) return null;
   return h("div", { class: "card" },
-    h("h3", null, "📦 الباقة", h("a", { class: "btn small sp", href: "#plan" }, compact ? "التفاصيل" : "تعديل")),
+    h("h3", null, [ic("package"), "الباقة"], h("a", { class: "btn small sp", href: "#plan" }, compact ? "التفاصيل" : "تعديل")),
     h("div", { class: "plan-big" }, h("b", null, s.usedGB.toFixed(1)), " / ", h("b", null, plan.gb), " جيجا", h("span", { class: "muted" }, ` (${s.pct.toFixed(0)}%)`)),
     planBar(s),
     h("div", { class: "plan-facts" },
@@ -2387,7 +2464,7 @@ function planAlert(u) {
   const key = new Date().toDateString() + (s.pct >= 90 ? "90" : "80");
   if (lsGet("rpPlanAlert", "") === key) return;
   lsSet("rpPlanAlert", key);
-  toast(`⚠️ صرفت ${s.pct.toFixed(0)}% من الباقة. فاضل ${s.leftGB.toFixed(1)} جيجا.`, "bad");
+  toast(`صرفت ${s.pct.toFixed(0)}% من الباقة. فاضل ${s.leftGB.toFixed(1)} جيجا.`, "bad");
 }
 
 TOOLS.plan = async (main) => {
@@ -2401,7 +2478,7 @@ TOOLS.plan = async (main) => {
   const day = h("input", { type: "number", min: "1", max: "31", value: plan ? plan.day : "", placeholder: "مثلًا 15" });
   const summary = h("div", null, planCard(u, plan) || h("div", { class: "empty" }, u ? "اكتب حجم باقتك ويوم التجديد، واللوحة هتحسبلك فاضل كام وهتخلص إمتى." : "الراوتر ده مش بيقول الاستهلاك."));
   const planBox = DRV.usage ? h("div", { class: "card" },
-    h("h3", null, "📦 عداد الباقة"),
+    h("h3", null, [ic("package"), "عداد الباقة"]),
     u ? h("p", { class: "muted", style: "margin-top:0" }, "اتصرف الشهر ده حسب عداد الراوتر: ", h("b", null, (u.used / 1073741824).toFixed(2) + " جيجا")) : null,
     h("div", { class: "form-grid" }, h("label", null, "حجم الباقة (جيجا)", gb), h("label", null, "يوم التجديد في الشهر", day)),
     h("div", { class: "form-actions" }, h("button", { class: "btn primary", onclick: () => {
@@ -2428,7 +2505,7 @@ TOOLS.plan = async (main) => {
       out.textContent = txt; out.classList.remove("hidden");
     }) }, "ابعت");
     ussdBox = h("div", { class: "card" },
-      h("h3", null, "💳 اعرف رصيدك أو الباقة"),
+      h("h3", null, [ic("wallet"), "اعرف رصيدك أو الباقة"]),
       h("p", { class: "muted", style: "margin-top:0" }, "اكتب كود الاستعلام بتاع شركتك (مكتوب في رسايل الشركة أو على موقعها)، والرد هيظهر هنا."),
       h("div", { class: "row" }, h("div", { style: "flex:1;min-width:160px" }, codeIn), send), out);
   }
@@ -2449,7 +2526,7 @@ TOOLS.plan = async (main) => {
         }) : [h("div", { class: "empty" }, "مفيش رسايل")]));
       } catch (e) { if (e.message !== "login") listEl.replaceChildren(h("div", { class: "empty" }, e.message)); }
     };
-    smsBox = h("div", { class: "card" }, h("h3", null, "✉️ الرسايل", h("button", { class: "btn small sp", onclick: (e) => busy(e.currentTarget, load) }, "⟳ تحديث")),
+    smsBox = h("div", { class: "card" }, h("h3", null, [ic("mail"), "الرسايل"], h("button", { class: "btn small sp", onclick: (e) => busy(e.currentTarget, load) }, [ic("refresh"), "تحديث"])),
       h("p", { class: "hint", style: "margin-top:0" }, "رسايل الشريحة اللي في الراوتر، زي رسايل الشركة عن الباقة. دوس على الرسالة الجديدة عشان تتعلم إنها اتقرت."), listEl);
     load();
   }
@@ -2462,7 +2539,7 @@ TOOLS.plan = async (main) => {
 const PREF = { theme: lsGet("rpTheme", "dark"), lang: lsGet("rpLang", "ar") };
 function applyTheme() {
   document.documentElement.dataset.theme = PREF.theme;
-  const b = $("#themeBtn"); if (b) b.textContent = PREF.theme === "light" ? "🌙" : "☀️";
+  const b = $("#themeBtn"); if (b) b.innerHTML = svgOf(PREF.theme === "light" ? "moon" : "sun");
   const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = PREF.theme === "light" ? "#f4f5f9" : "#0c0e13";
 }
 const ME = document.currentScript && document.currentScript.src;
@@ -2571,6 +2648,17 @@ $$("[data-eye]").forEach((b) => b.addEventListener("click", () => { const i = do
 $$(".side a").forEach((a) => a.addEventListener("click", () => { location.hash = "#" + a.dataset.view; }));
 $("#menuBtn").addEventListener("click", () => { $("#side").classList.toggle("open"); $("#scrim").classList.toggle("open"); });
 $("#scrim").addEventListener("click", () => { $("#side").classList.remove("open"); $("#scrim").classList.remove("open"); });
+// collapsible menu: icons only, the name shows on hover (aria-label doubles as the tooltip text, and gets translated)
+function setMini(v) {
+  document.documentElement.classList.toggle("side-mini", v);
+  lsSet("rpSideMini", v);
+  const b = $("#collapseBtn"), t = v ? "كبّر القائمة" : "تصغير القائمة";
+  b.title = t; b.setAttribute("aria-label", t);
+  setTimeout(moveInd, 240);   // after the width transition
+}
+$("#collapseBtn").addEventListener("click", () => setMini(!document.documentElement.classList.contains("side-mini")));
+window.addEventListener("resize", () => moveInd());
+$("#side").addEventListener("transitionend", (e) => { if (e.target.id === "side") moveInd(); });
 $("#refreshBtn").addEventListener("click", route);
 $("#logoutBtn").addEventListener("click", async () => { try { await call("logout"); } catch {} setToken(""); showLogin("خرجت. الراوتر بقى فاضي تقدر تدخله من أي مكان."); });
 $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") { /* keep modal: explicit buttons only */ } });
@@ -2587,7 +2675,7 @@ if (DIRECT) {
     const k = (e.key || "").toLowerCase();
     if (k === "f5" || ((e.ctrlKey || e.metaKey) && k === "r")) {
       e.preventDefault();
-      if (!$("#app").classList.contains("hidden")) { route(); toast("⟳ اتحدثت"); }
+      if (!$("#app").classList.contains("hidden")) { route(); toast("اتحدثت"); }
     }
   }, true);
   window.addEventListener("beforeunload", (e) => {
@@ -2607,6 +2695,8 @@ if (DIRECT && FAMILY !== "zte" && DRIVERS[FAMILY]) {
 }
 Object.assign(VIEWS, TOOLS);
 if (DRV && (DRV.usage || DRV.sms)) document.body.classList.add("mobile");
+$$(".side a").forEach((a) => a.setAttribute("aria-label", a.textContent.trim()));
+setMini(!!lsGet("rpSideMini", false));
 applyTheme();
 $("#themeBtn").addEventListener("click", () => { PREF.theme = PREF.theme === "light" ? "dark" : "light"; lsSet("rpTheme", PREF.theme); applyTheme(); if (currentView && currentView.name === "home") route(); });
 $$(".lang-btn").forEach((b) => b.addEventListener("click", () => { PREF.lang = PREF.lang === "en" ? "ar" : "en"; lsSet("rpLang", PREF.lang); applyLang(); }));

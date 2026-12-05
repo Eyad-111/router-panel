@@ -70,39 +70,47 @@
 
 <!-- ===== App ===== -->
 <div id="app" class="app hidden">
+  <nav class="side" id="side">
+    <div class="side-top">
+      <div class="brand">
+        <span class="brand-logo"><svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><path d="M12 20h.01"/></svg></span>
+        <span class="txt">لوحة الراوتر</span>
+      </div>
+      <button class="icon-btn collapse-btn" id="collapseBtn" type="button" title="تصغير القائمة" aria-label="تصغير القائمة"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/><path d="m8 9 3 3-3 3"/></svg></button>
+    </div>
+    <div class="side-ind" aria-hidden="true"></div>
+    <div class="side-label">القائمة</div>
+    <a data-view="home"><i><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></i><span class="txt">الرئيسية</span></a>
+    <a data-view="devices"><i><svg viewBox="0 0 24 24"><rect x="2" y="4" width="14" height="10" rx="2"/><path d="M6 18h6"/><rect x="17" y="8" width="5" height="12" rx="1.5"/></svg></i><span class="txt">الأجهزة والحظر</span></a>
+    <a data-view="wifi"><i><svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><path d="M12 20h.01"/></svg></i><span class="txt">الواي فاي</span></a>
+    <a data-view="speed"><i><svg viewBox="0 0 24 24"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg></i><span class="txt">اختبار السرعة</span></a>
+    <a class="mobile-only" data-view="plan"><i><svg viewBox="0 0 24 24"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.3 7 8.7 5 8.7-5"/></svg></i><span class="txt">الباقة والرسايل</span></a>
+    <a class="full-only" data-view="schedule"><i><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></i><span class="txt">مواعيد النت</span></a>
+    <div class="side-label full-only">الشبكة</div>
+    <a class="full-only" data-view="lan"><i><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="16" y="16" width="6" height="6" rx="1"/><path d="M12 8v4M5 16v-4h14v4"/></svg></i><span class="txt">الشبكة و DHCP</span></a>
+    <a class="full-only" data-view="ports"><i><svg viewBox="0 0 24 24"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></svg></i><span class="txt">فتح البورتات</span></a>
+    <a class="full-only" data-view="internet"><i><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></i><span class="txt">الإنترنت</span></a>
+    <div class="side-label">النظام</div>
+    <a data-view="system"><i><svg viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg></i><span class="txt">الصيانة والأمان</span></a>
+    <a class="full-only" data-view="all"><i><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></i><span class="txt">كل الإعدادات</span></a>
+    <div class="side-foot"><span class="live"></span><span class="txt">متصل بالراوتر</span></div>
+  </nav>
+  <div class="scrim" id="scrim"></div>
+
   <header class="top">
     <button class="icon-btn menu-btn" id="menuBtn" aria-label="القائمة"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></svg></button>
-    <div class="brand">
-      <span class="brand-logo"><svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg></span>
+    <div class="brand top-brand">
+      <span class="brand-logo"><svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><path d="M12 20h.01"/></svg></span>
       <span>لوحة الراوتر</span>
     </div>
     <div class="top-actions">
       <span class="pill" id="routerPill">ZTE H188A</span>
       <button class="icon-btn lang-btn" type="button" title="English" data-notr>EN</button>
-      <button class="icon-btn" id="themeBtn" type="button" title="فاتح / غامق" aria-label="فاتح / غامق">☀️</button>
-      <button class="icon-btn" id="refreshBtn" title="تحديث" aria-label="تحديث"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg></button>
-      <button class="btn ghost small logout" id="logoutBtn"><svg viewBox="0 0 24 24"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5M5 12h11"/></svg>خروج</button>
+      <button class="icon-btn" id="themeBtn" type="button" title="فاتح / غامق" aria-label="فاتح / غامق"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button>
+      <button class="icon-btn" id="refreshBtn" title="تحديث" aria-label="تحديث"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button>
+      <button class="btn ghost small logout" id="logoutBtn"><svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/></svg><span>خروج</span></button>
     </div>
   </header>
-
-  <nav class="side" id="side">
-    <div class="side-label">القائمة</div>
-    <a data-view="home"><i><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></i>الرئيسية</a>
-    <a data-view="devices"><i><svg viewBox="0 0 24 24"><rect x="2" y="4" width="14" height="10" rx="2"/><path d="M6 18h6"/><rect x="17" y="8" width="5" height="12" rx="1.5"/></svg></i>الأجهزة والحظر</a>
-    <a data-view="wifi"><i><svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg></i>الواي فاي</a>
-    <a data-view="speed"><i><svg viewBox="0 0 24 24"><path d="M12 14l4-4"/><path d="M3.3 17a9 9 0 1 1 17.4 0"/></svg></i>اختبار السرعة</a>
-    <a class="mobile-only" data-view="plan"><i><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg></i>الباقة والرسايل</a>
-    <a class="full-only" data-view="schedule"><i><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></i>مواعيد النت</a>
-    <div class="side-label full-only">الشبكة</div>
-    <a class="full-only" data-view="lan"><i><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="16" y="16" width="6" height="6" rx="1"/><path d="M12 8v4M5 16v-4h14v4"/></svg></i>الشبكة و DHCP</a>
-    <a class="full-only" data-view="ports"><i><svg viewBox="0 0 24 24"><path d="M4 8h14l-4-4M20 16H6l4 4"/></svg></i>فتح البورتات</a>
-    <a class="full-only" data-view="internet"><i><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></i>الإنترنت</a>
-    <div class="side-label">النظام</div>
-    <a data-view="system"><i><svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg></i>الصيانة والأمان</a>
-    <a class="full-only" data-view="all"><i><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></i>كل الإعدادات</a>
-    <div class="side-foot"><span class="live"></span> متصل بالراوتر</div>
-  </nav>
-  <div class="scrim" id="scrim"></div>
 
   <main id="main" class="main"></main>
 </div>
