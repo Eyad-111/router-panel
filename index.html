@@ -330,7 +330,17 @@
   ["ghLink", "ghFoot"].forEach(function (id) { document.getElementById(id).href = REPO; });
   ["issuesLink", "issuesFoot"].forEach(function (id) { document.getElementById(id).href = REPO + "/issues"; });
 
-  var BM = "javascript:(function(){var s=document.createElement('script');s.src='" + SITE + "web/inject.js?'+Date.now();s.onerror=function(){alert('مقدرتش أحمّل اللوحة. اتأكد إن النت شغال، واقفل مانع الإعلانات لو فيه.')};(document.body||document.documentElement).appendChild(s)})()";
+  /* The bookmark loads web/inject.js into the router's page. Some routers' pages forbid outside files (CSP) but allow
+   * inline code: then it shows a button that opens web/loader.html, which sends the panel's files back as text
+   * (only messages from this site are accepted) and they run inside the page. */
+  var ORIGIN = SITE.replace(/^(https?:\/\/[^\/]+).*$/, "$1");
+  var BM = "javascript:(function(){var B='" + SITE + "web/',O='" + ORIGIN + "',d=document,r=d.body||d.documentElement,s=d.createElement('script');" +
+    "s.src=B+'inject.js?'+Date.now();" +
+    "s.onerror=function(){var b=d.createElement('button');b.textContent='📶 دوس هنا عشان تفتح اللوحة';" +
+    "b.style.cssText='position:fixed;top:14px;left:0;right:0;margin:auto;width:max-content;max-width:90vw;z-index:2147483647;padding:14px 24px;font:700 17px Tahoma,sans-serif;border:0;border-radius:12px;background:#474e8f;color:#fff;cursor:pointer;box-shadow:0 6px 24px rgba(0,0,0,.35)';" +
+    "addEventListener('message',function f(e){if(e.origin!==O||!e.data||!e.data.rpFiles)return;removeEventListener('message',f);b.remove();window.RP_BASE=B;window.RP_FILES=e.data.rpFiles;(0,eval)(e.data.rpFiles['inject.js'])});" +
+    "b.onclick=function(){if(!window.open(B+'loader.html','rpLoader','width=460,height=260'))alert('المتصفح منع الشباك. اسمح بالـ popups للصفحة دي وجرب تاني.')};" +
+    "r.appendChild(b)};r.appendChild(s)})()";
   var a = document.getElementById("bm");
   a.href = BM;
   a.addEventListener("click", function (e) { e.preventDefault(); alert("اسحب الزرار ده لشريط العلامات فوق، متدوسش عليه. وبعدين افتح صفحة الراوتر ودوس على العلامة من هناك."); });
