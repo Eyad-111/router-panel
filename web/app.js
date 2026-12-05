@@ -2976,15 +2976,21 @@ async function capTick(devs) {
       }
       const old = (u && u.devs) || {};
       u = { cycle: cyc, devs: {} };
-      for (const [m, e] of Object.entries(old)) u.devs[m] = { used: 0, last: e.last };
+      for (const [m, e] of Object.entries(old)) u.devs[m] = { used: 0, last: e.last, day: e.day, dayUsed: e.dayUsed, name: e.name };
       if (restored) toast("شهر جديد: الأجهزة اللي اتقطعت بسبب الحد رجعلها النت", "ok");
     }
+    const today = new Date().toDateString();
+    if (!u.since) u.since = Date.now();
     for (const d of devs) {
       if (!hasBytes(d) || !d.mac) continue;
       const e = u.devs[d.mac];
-      if (!e) { u.devs[d.mac] = { used: 0, last: d.bytes }; continue; }   // first time we see it: count from now on
-      e.used += d.bytes >= e.last ? d.bytes - e.last : d.bytes;          // smaller than last time: the router restarted its count
+      if (!e) { u.devs[d.mac] = { used: 0, last: d.bytes, day: today, dayUsed: 0, name: d.name }; continue; }   // first time we see it: count from now on
+      const add = d.bytes >= e.last ? d.bytes - e.last : d.bytes;      // smaller than last time: the router restarted its count
+      e.used += add;
+      if (e.day !== today) { e.day = today; e.dayUsed = 0; }
+      e.dayUsed = (e.dayUsed || 0) + add;
       e.last = d.bytes;
+      if (d.name) e.name = d.name;                                     // so devices that left still have a name on the usage page
     }
     lsSet("rpDevUse", u);
     for (const [mac, c] of Object.entries(conf)) {
@@ -3094,6 +3100,60 @@ TOOLS.caps = async (main) => {
   paint();
   autoTimer = setInterval(async () => {
     if (!currentView || currentView.name !== "caps") return;
+    try { devs = await capDevices(); const nu = await capTick(devs); if (nu) u = nu; paint(); } catch {}
+  }, 30000);
+};
+
+/* ---------- how much each device used (today / this month) ----------
+ * Same counting as the caps above (capTick, rpDevUse): only routers that keep a byte counter per device can show it. */
+TOOLS.usage = async (main) => {
+  const head = pageHead("استهلاك الأجهزة", "كل جهاز صرف قد إيه من الباقة");
+  let devs = await capDevices();
+  if (!devs.some(hasBytes)) { main.replaceChildren(head, capNoCount(devs)); return; }
+  let u = (await capTick(devs)) || lsGet("rpDevUse", { devs: {} });
+  let span = lsGet("rpUsageSpan", "month");
+  const today = () => new Date().toDateString();
+  const usedOf = (e) => !e ? 0 : span === "day" ? (e.day === today() ? e.dayUsed || 0 : 0) : e.used || 0;
+  const gb = (b) => { const g = b / GIB; return g >= 100 ? g.toFixed(0) : g >= 10 ? g.toFixed(1) : g.toFixed(2); };
+  const listEl = h("div", { class: "devices" });
+  const totalEl = h("b", { class: "num" }), countEl = h("span"), sinceEl = h("span", { class: "muted" });
+  const tabs = h("div", { class: "seg" });
+  function paintTabs() {
+    tabs.replaceChildren(...[["day", "النهارده"], ["month", "الشهر ده"]].map(([k, t]) =>
+      h("button", { class: "btn small" + (span === k ? " primary" : ""), onclick: () => { span = k; lsSet("rpUsageSpan", k); paint(); } }, t)));
+  }
+  function paint() {
+    paintTabs();
+    const byMac = new Map(devs.filter((d) => d.mac).map((d) => [d.mac, d]));
+    const rows = Object.entries(u.devs || {}).map(([mac, e]) => ({ mac, e, d: byMac.get(mac), used: usedOf(e) }))
+      .filter((r) => r.used > 0 || (r.d && r.d.online !== false));
+    rows.sort((a, b) => b.used - a.used);
+    const total = rows.reduce((s, r) => s + r.used, 0), top = Math.max(1, ...rows.map((r) => r.used));
+    totalEl.textContent = gb(total) + " جيجا";
+    countEl.textContent = rows.length + " جهاز";
+    sinceEl.textContent = u.since ? "اللوحة بتعدّ من " + new Date(Math.max(u.since, planCycle(capDay()).start.getTime())).toLocaleDateString(PREF.lang === "en" ? "en-GB" : "ar-EG") : "";
+    swapList(listEl, rows.length ? rows.map(({ mac, e, d, used }) => {
+      const name = (d && d.name) || e.name || mac;
+      const pct = total ? Math.round((used / total) * 100) : 0;
+      return h("div", { class: "device cap-row", "data-key": mac },
+        h("div", { class: "ico" }, devIcon({ host: name, conn: (d && d.conn) || "" })),
+        h("div", { class: "cap-main" },
+          h("div", { class: "name" }, name, !d || d.online === false ? h("span", { class: "badge" }, "مش متصل") : null),
+          h("div", { class: "meta" }, h("span", null, h("b", { class: "num" }, gb(used)), " جيجا"), h("span", null, pct + "% من الاستهلاك"),
+            d && !hasBytes(d) && d.online !== false ? h("span", null, "الراوتر مش بيعدّ للجهاز ده") : null),
+          planBar({ pct: (used / top) * 100 })));
+    }) : [h("div", { class: "empty", "data-key": "none" }, "لسه مفيش استهلاك متسجل. سيب اللوحة مفتوحة شوية وارجع.")]);
+  }
+  main.replaceChildren(head,
+    h("div", { class: "card" },
+      h("h3", null, [ic("chart"), "الاستهلاك"], h("span", { class: "sp" }, tabs)),
+      h("div", { class: "plan-facts" }, h("span", null, "المجموع: ", totalEl), countEl, sinceEl),
+      listEl,
+      h("p", { class: "hint" }, "الراوتر بيعدّ لكل جهاز، واللوحة بتجمع العداد ده. لو قفلت اللوحة العد بيكمّل على الراوتر وبيتحسب لما تفتحها، إلا لو الراوتر اتعمله ريستارت. أول مرة اللوحة تشوف جهاز بتبدأ تعدّ له من اللحظة دي، فأرقام أول يوم ممكن تبقى أقل من الحقيقة.")),
+    h("div", { class: "quick-links", style: "margin-top:12px" }, h("a", { class: "btn", href: "#caps" }, [ic("pie"), "حط حد استهلاك لجهاز"])));
+  paint();
+  autoTimer = setInterval(async () => {
+    if (!currentView || currentView.name !== "usage") return;
     try { devs = await capDevices(); const nu = await capTick(devs); if (nu) u = nu; paint(); } catch {}
   }, 30000);
 };
@@ -3271,8 +3331,9 @@ if (DRV && (DRV.usage || DRV.sms || DRV.ussd)) document.body.classList.add("mobi
 else $("#side a[data-view=plan]").lastChild.textContent = "الباقة";   // landline: no SIM, so no messages
 // device caps keep counting on every page, not only on their own (that one refreshes itself every 30 s)
 setInterval(() => {
-  if ($("#app").classList.contains("hidden") || !Object.keys(capConf()).length) return;
-  if (currentView && currentView.name === "caps") return;
+  // runs when there are caps, or when this router has per-device counters (the usage page keeps counting)
+  if ($("#app").classList.contains("hidden") || (!Object.keys(capConf()).length && !Object.keys(lsGet("rpDevUse", {}).devs || {}).length)) return;
+  if (currentView && (currentView.name === "caps" || currentView.name === "usage")) return;
   capTick().catch(() => {});
 }, 60000);
 // automatic landline tracking keeps counting on every page too (the plan page refreshes itself every 30 s)

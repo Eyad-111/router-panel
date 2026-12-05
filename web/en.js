@@ -676,5 +676,15 @@ window.RP_EN = {
   "المتصفح منع شباك الاختبار. اسمح بالـ popups للصفحة دي (من الأيقونة اللي في آخر خانة العنوان) وجرب تاني.": "The browser blocked the test window. Allow pop-ups for this page (from the icon at the end of the address bar) and try again.",
   "شباك الاختبار اتقفل قبل ما الاختبار يخلص. جرب تاني وسيبه مفتوح.": "The test window was closed before the test finished. Try again and leave it open.",
   "بيفتح شباك الاختبار…": "Opening the test window…",
-  "صفحة الراوتر ده بتمنع الاتصال بسيرفر الاختبار، فالاختبار هيشتغل في شباك صغير يفتح لوحده لما تدوس ابدأ. سيبه مفتوح لحد ما يخلص.": "This router's page blocks the connection to the test server, so the test runs in a small window that opens by itself when you press Start. Leave it open until it finishes."
+  "صفحة الراوتر ده بتمنع الاتصال بسيرفر الاختبار، فالاختبار هيشتغل في شباك صغير يفتح لوحده لما تدوس ابدأ. سيبه مفتوح لحد ما يخلص.": "This router's page blocks the connection to the test server, so the test runs in a small window that opens by itself when you press Start. Leave it open until it finishes.",
+  "استهلاك الأجهزة": "Device usage",
+  "كل جهاز صرف قد إيه من الباقة": "How much of your plan each device used",
+  "الشهر ده": "This month",
+  "اللوحة بتعدّ من": "Counting since",
+  "% من الاستهلاك": "% of usage",
+  "لسه مفيش استهلاك متسجل. سيب اللوحة مفتوحة شوية وارجع.": "No usage recorded yet. Leave the panel open for a while and come back.",
+  "الاستهلاك": "Usage",
+  "المجموع:": "Total:",
+  "الراوتر بيعدّ لكل جهاز، واللوحة بتجمع العداد ده. لو قفلت اللوحة العد بيكمّل على الراوتر وبيتحسب لما تفتحها، إلا لو الراوتر اتعمله ريستارت. أول مرة اللوحة تشوف جهاز بتبدأ تعدّ له من اللحظة دي، فأرقام أول يوم ممكن تبقى أقل من الحقيقة.": "The router counts for each device and the panel adds that counter up. If you close the panel, the router keeps counting and it's added when you open it again, unless the router restarts. The panel starts counting a device the first time it sees it, so the first day's numbers can be lower than the real ones.",
+  "حط حد استهلاك لجهاز": "Set a usage limit for a device"
 };
