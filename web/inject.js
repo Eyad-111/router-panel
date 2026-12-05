@@ -4,7 +4,9 @@
 (function () {
   // The folder this script was loaded from, so the panel comes from wherever the bookmark points.
   var me = document.currentScript;
-  var BASE = me && /\/inject\.js(\?|$)/.test(me.src) ? me.src.replace(/inject\.js.*$/, "") : "https://su2sxw2.github.io/router-panel/web/";
+  var BASE = me && /\/inject\.js(\?|$)/.test(me.src) ? me.src.replace(/inject\.js.*$/, "") : window.RP_BASE || "https://su2sxw2.github.io/router-panel/web/";
+  // Set by the bookmark when the router's page forbids outside files: the panel's files as text (see loader.html).
+  var FILES = window.RP_FILES || null;
   var gh = BASE.match(/^https:\/\/([\w-]+)\.github\.io\/([\w.-]+)\//);
   var ISSUES = gh ? "https://github.com/" + gh[1] + "/" + gh[2] + "/issues" : "";
   // A small badge right away, so tapping the bookmark never looks like nothing happened.
@@ -75,21 +77,36 @@
     showUnsupported((brand() + " " + modelName()).trim());
   });
 
+  function show(page) {
+    // stop the router page's own timers (session-timeout redirects, refreshes)
+    var last = setTimeout(function () {}, 0);
+    for (var i = 0; i <= last; i++) { clearTimeout(i); clearInterval(i); }
+    document.open();
+    document.write(page);
+    document.close();
+  }
+  // The panel with its style and code written into the page itself, for routers whose page allows nothing from outside.
+  // Replacements go through functions so "$&" and friends in the code stay as they are.
+  function inline(F) {
+    var code = function (t) { return t.replace(/<\/(script)/gi, "<\\/$1"); };
+    return F["index.html"]
+      .replace(/<link[^>]+fonts\.(googleapis|gstatic)\.com[^>]*>\s*/g, function () { return ""; })   // would be blocked anyway
+      .replace(/<link rel="stylesheet" href="style\.css">/, function () { return "<style>" + F["style.css"].replace(/<\/(style)/gi, "<\\/$1") + "</style>"; })
+      .replace('<script src="app.js"></script>', function () {
+        return '<script>window.RP_DIRECT=true;window.RP_FAMILY="' + FAMILY + '";window.RP_INLINE=true;<\/script>' +
+          "<script>" + code(F["en.js"]) + "<\/script><script>" + code(F["app.js"]) + "<\/script>";
+      });
+  }
   function load() {
+  if (FILES) { show(inline(FILES)); return; }
   var v = Date.now();
   fetch(BASE + "index.html?v=" + v, { cache: "no-store" })
     .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); })
     .then(function (page) {
-      page = page
+      show(page
         .replace('href="style.css"', 'href="' + BASE + 'style.css?v=' + v + '"')
         .replace('<script src="app.js"></script>',
-          '<script>window.RP_DIRECT=true;window.RP_FAMILY="' + FAMILY + '";<\/script><script src="' + BASE + 'app.js?v=' + v + '"><\/script>');
-      // stop the router page's own timers (session-timeout redirects, refreshes)
-      var last = setTimeout(function () {}, 0);
-      for (var i = 0; i <= last; i++) { clearTimeout(i); clearInterval(i); }
-      document.open();
-      document.write(page);
-      document.close();
+          '<script>window.RP_DIRECT=true;window.RP_FAMILY="' + FAMILY + '";<\/script><script src="' + BASE + 'app.js?v=' + v + '"><\/script>'));
     })
     .catch(function (e) {
       window.__rpLoading = false;

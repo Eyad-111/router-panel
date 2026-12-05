@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>لوحة الراوتر</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { display: grid; place-items: center; background: #0c0e13; color: #e3e5eb; font: 600 16px system-ui, Tahoma, sans-serif; text-align: center; line-height: 1.8; padding: 0 18px; }
+  .bad { color: #f2a7ad; }
+</style>
+</head>
+<body>
+<div id="m">📶 بحمّل لوحة الراوتر…</div>
+<script>
+/* Some routers' pages forbid loading anything from outside (Content-Security-Policy default-src 'self'),
+ * but still allow code written in the page itself. The bookmark then opens this small window: it fetches the
+ * panel's files from this site and hands their text to the router's page, which runs them there. */
+(function () {
+  var m = document.getElementById("m");
+  function fail(t) { m.textContent = t; m.className = "bad"; }
+  if (!window.opener) return fail("الشباك ده بيتفتح من علامة اللوحة وانت على صفحة الراوتر.");
+  var v = Date.now(), names = ["inject.js", "index.html", "style.css", "app.js", "en.js"];
+  Promise.all(names.map(function (n) {
+    return fetch(n + "?v=" + v, { cache: "no-store" }).then(function (r) {
+      if (!r.ok) throw new Error(n + " HTTP " + r.status);
+      return r.text();
+    });
+  })).then(function (texts) {
+    var files = {};
+    names.forEach(function (n, i) { files[n] = texts[i]; });
+    // the files are the public panel code, nothing private, so any opener may have them
+    window.opener.postMessage({ rpFiles: files }, "*");
+    m.textContent = "✓ اللوحة اتفتحت في صفحة الراوتر.";
+    setTimeout(function () { window.close(); }, 900);
+  }).catch(function (e) {
+    fail("مقدرتش أحمّل اللوحة (" + (e && e.message || e) + "). اتأكد إن النت شغال وجرب تاني.");
+  });
+})();
+</script>
+</body>
+</html>
