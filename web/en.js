@@ -652,5 +652,19 @@ window.RP_EN = {
   "السرعة الذكية": "Smart speed",
   "اللوحة بتحسب أعلى سرعة تخلي الباقة تكمل لحد التجديد، على حسب بتستخدم النت كام ساعة في اليوم، وبتعيد الحساب كل يوم.": "The panel works out the highest speed that makes your plan last until renewal, based on how many hours a day you're online, and recalculates every day.",
   "بستخدم النت حوالي": "I'm online about",
-  "ساعة في اليوم": "hours a day"
+  "ساعة في اليوم": "hours a day",
+  "بيتحدث تلقائي من عداد الراوتر": "Updates automatically from the router's counter",
+  "متابعة الباقة تلقائي": "Automatic plan tracking",
+  "اللوحة بتتابع الاستهلاك من عداد الراوتر نفسه، فالمتبقي بيقل لوحده وانت بتستخدم النت.": "The panel follows usage from the router's own counter, so what's left goes down by itself as you use the internet.",
+  "العداد:": "Counter:",
+  "من خط النت مباشرة": "Straight from the internet line",
+  "من الواي فاي والكابلات (تقريبي)": "From Wi-Fi and cables (approximate)",
+  "اتصرف من آخر مرة كتبت المتبقي": "Used since you last entered what's left:",
+  "اكتب المتبقي من My WE كل كام يوم عشان الرقم يفضل مظبوط على رقم الشركة. العداد بيكمّل لحد وانت قافل اللوحة، إلا لو الراوتر اتعمله ريستارت.": "Enter what's left from My WE every few days so the number stays in line with your provider's. The counter keeps going even while the panel is closed, unless the router restarts.",
+  "العداد اتوقف": "Tracking stopped",
+  "وقّف المتابعة التلقائية": "Stop automatic tracking",
+  "لقيت عداد في الراوتر، والباقة بقت بتتابع لوحدها": "Found a counter in the router. The plan now tracks itself",
+  "دوّر على عداد في الراوتر": "Look for a counter in the router",
+  "اللوحة تقدر تدوّر في صفحات الراوتر على عداد للنت اللي اتصرف. لو لقته، هتتابع الباقة لوحدها بدل ما تكتب المتبقي كل شوية. البحث بيقرا بس ومش بيغيّر أي حاجة في الراوتر.": "The panel can search the router's pages for a data-usage counter. If it finds one, it tracks your plan by itself instead of you entering what's left every time. The search only reads and changes nothing on the router.",
+  "ملقتش عداد استهلاك في صفحات الراوتر ده. ابعتلنا أسماء الخانات اللي تحت عشان ندوّر فيها بنفسنا (الأسماء بس، من غير قيم ولا باسوردات).": "No usage counter found in this router's pages. Send us the field names below so we can look ourselves (names only, no values or passwords)."
 };

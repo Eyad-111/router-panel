@@ -386,7 +386,8 @@ const Direct = (() => {
   }
   const read = (page, names) => locked(async () => {
     const [, html] = await loadPage(page);
-    if (!names || !names.length) {
+    const auto = !names || !names.length;
+    if (auto) {
       names = [];
       for (const m of html.matchAll(/common_page\/(\w+?)_lua\.lua(\?[\w=&\-]*)?/g)) {
         const pairs = (m[2] || "").replace(/^\?/, "").split("&").filter((p) => /^\w+=[\w\-]+$/.test(p));
@@ -395,10 +396,18 @@ const Direct = (() => {
       }
     }
     const out = {};
+    let timeouts = 0;
     for (const n of names) {
       try { out[n] = await getLua(n); }
-      catch (e) { if (e instanceof Lost) throw e; out[n] = { status: "ERROR", error: e.message, objs: {} }; }
+      catch (e) {
+        // some status files answer SessionTimeout on their own while the session is fine (seen on the H188A);
+        // when the panel found the files itself, note it and check the session once at the end
+        if (e instanceof Lost && !auto) throw e;
+        if (e instanceof Lost) timeouts++;
+        out[n] = { status: "ERROR", error: e instanceof Lost ? "SessionTimeout" : e.message, objs: {} };
+      }
     }
+    if (timeouts) await loadPage(page);
     return out;
   });
   const write = (page, name, action, fields) => locked(async () => {
@@ -2487,13 +2496,15 @@ function planBar(s) {
   return h("div", { class: "plan-bar" + (s.pct >= 90 ? " bad" : s.pct >= 80 ? " warn" : "") }, h("i", { style: `width:${s.pct.toFixed(1)}%` }));
 }
 // at: when the numbers were read (landline plans are typed in by hand from the ISP's app)
-function planCard(u, plan, compact, at) {
+// auto: the numbers follow the router's own counter (landline with automatic tracking on)
+function planCard(u, plan, compact, at, auto) {
   const s = planSummary(u, plan, at);
   if (!s) return null;
   if (at) s.daysLeft = Math.ceil(planCycle(plan.day).left);
   const age = at ? Math.floor((Date.now() - at) / 86400000) : 0;
   return h("div", { class: "card" },
     h("h3", null, [ic("package"), "الباقة"], h("a", { class: "btn small sp", href: "#plan" }, compact ? "التفاصيل" : "تعديل")),
+    auto ? h("p", { class: "hint", style: "margin:0 0 8px" }, h("span", { class: "live" }), " بيتحدث تلقائي من عداد الراوتر") :
     at ? h("p", { class: age >= 3 ? "note warn" : "hint", style: "margin:0 0 8px" },
       age >= 3 ? `الأرقام دي من ${age} يوم. افتح My WE واكتب المتبقي من جديد عشان الحساب يبقى مظبوط.`
         : "آخر تحديث للمتبقي: " + (age === 0 ? "النهارده" : age === 1 ? "امبارح" : "من يومين")) : null,
@@ -2520,9 +2531,127 @@ function planAlert(u) {
 const MY_WE = "https://my.te.eg/";
 const GIB = 1073741824;
 function landPlan() { const p = lsGet("rpLandPlan", null); return p && p.gb > 0 && p.left >= 0 && p.at ? p : null; }
+
+/* ---------- automatic landline usage from the router's own traffic counters ----------
+ * The panel searches the router's status pages for byte counters (read only). A WAN counter is the real thing; if there
+ * is none, the Wi-Fi + LAN port counters together are close (traffic between devices at home counts too). Counters only
+ * grow (until a reboot, or a wrap at 4 GB on 32-bit ones), so the panel adds up how much they grew since the user last
+ * typed in what's left from My WE: left now = typed - grown since. rpLandAuto {src: {kind, label, items}, lasts, since}. */
+const AUTO_PAGES = ["Internet_AdminInternetStatus_DSL", "Internet_Dsl", "Localnet_LocalnetStatusAd", "Internet_QoS_Congestion", "ManagDiag_StatusManag"];
+const isCounterKey = (k) => /byte|octet/i.test(k) && !/rate|thrpt|speed|limit|max|unit|err|drop|discard/i.test(k);
+const landAuto = () => { const a = lsGet("rpLandAuto", null); return a && a.src && a.src.items && a.src.items.length ? a : null; };
+async function findCounters() {
+  const found = [], keys = {};
+  for (const page of AUTO_PAGES) {
+    let res;
+    try { res = await read(page, null); } catch (e) { if (e.message === "login") throw e; continue; }
+    for (const [lua, r] of Object.entries(res || {})) for (const [obj, items] of Object.entries((r && r.objs) || {})) items.forEach((it, i) => {
+      keys[`${page} / ${lua} / ${obj}`] = Object.keys(it);
+      for (const [k, v] of Object.entries(it)) {
+        if (!isCounterKey(k) || !/^\d+$/.test(String(v))) continue;
+        found.push({ page, lua, obj, id: it._InstID || String(i), key: k, value: Number(v),
+          label: it.WANCName || it.Alias || it.AliasName || it.ESSID || it.Name || it._InstID || obj });
+      }
+    });
+  }
+  return { found, keys };
+}
+// WAN counters if there are any, else every Wi-Fi / LAN counter together
+function pickSource(found) {
+  const where = (f) => `${f.page} ${f.lua} ${f.obj} ${f.label}`;
+  const wan = found.filter((f) => /wan|internet|dsl|ppp/i.test(where(f)) && !/wlan|ssid|lan(?!g)|wifi/i.test(`${f.lua} ${f.obj} ${f.label}`));
+  const use = wan.length ? wan : found;
+  if (!use.length) return null;
+  return { kind: wan.length ? "wan" : "lan", label: [...new Set(use.map((f) => f.label))].slice(0, 3).join(" · "),
+    items: use.map(({ page, lua, obj, id, key }) => ({ page, lua, obj, id, key })) };
+}
+async function readSource(src) {
+  const out = {}, byPage = {};
+  for (const it of src.items) (byPage[it.page] = byPage[it.page] || new Set()).add(it.lua);
+  for (const [page, luas] of Object.entries(byPage)) {
+    const res = await read(page, [...luas]);
+    for (const it of src.items.filter((x) => x.page === page)) {
+      const items = (res[it.lua] && res[it.lua].objs && res[it.lua].objs[it.obj]) || [];
+      const row = items.find((r, i) => (r._InstID || String(i)) === it.id);
+      if (row && /^\d+$/.test(String(row[it.key]))) out[`${it.page}|${it.lua}|${it.obj}|${it.id}|${it.key}`] = Number(row[it.key]);
+    }
+  }
+  return out;
+}
+let autoBusy = false;
+async function landAutoTick() {
+  const a = landAuto();
+  if (!a || autoBusy) return a;
+  autoBusy = true;
+  try {
+    const now = await readSource(a.src);
+    a.lasts = a.lasts || {};
+    for (const [k, v] of Object.entries(now)) {
+      const last = a.lasts[k];
+      if (last !== undefined) {
+        let d = v - last;
+        if (d < 0) d = last > 3.5e9 && v < 1e9 ? v + 4294967296 - last : v;   // 32-bit wrap, else the router restarted
+        a.since = (a.since || 0) + d;
+      }
+      a.lasts[k] = v;
+    }
+    a.at = Date.now();
+    lsSet("rpLandAuto", a);
+    return a;
+  } finally { autoBusy = false; }
+}
+// what's left right now: the last number typed in, minus what the router counted since
+function landLeftNow(p) {
+  const a = landAuto();
+  return a ? Math.max(0, p.left - (a.since || 0) / GIB) : p.left;
+}
 function landCard(compact) {
   const p = landPlan();
-  return p ? planCard({ used: Math.max(0, p.gb - p.left) * GIB }, p, compact, p.at) : null;
+  if (!p) return null;
+  const a = landAuto(), left = landLeftNow(p);
+  return planCard({ used: Math.max(0, p.gb - left) * GIB }, p, compact, a ? Date.now() : p.at, !!a);
+}
+function autoCard(onChange) {
+  const box = h("div", { class: "card" });
+  const pre = h("pre", { class: "diag-keys hidden", "data-notr": "", dir: "ltr" });
+  const copy = h("button", { class: "btn small hidden", onclick: async () => { try { await navigator.clipboard.writeText(pre.textContent); toast("اتنسخت", "ok"); } catch { toast("مقدرتش أنسخ. حدد النص وانسخه بإيدك", "bad"); } } }, "انسخ");
+  function paint(msg) {
+    const a = landAuto();
+    box.replaceChildren(h("h3", null, [ic("activity"), "متابعة الباقة تلقائي"]));
+    if (a) {
+      box.append(
+        h("p", { class: "muted", style: "margin-top:0" }, "اللوحة بتتابع الاستهلاك من عداد الراوتر نفسه، فالمتبقي بيقل لوحده وانت بتستخدم النت."),
+        h("div", { class: "plan-facts" },
+          h("span", null, "العداد: ", h("b", { "data-notr": "", dir: "ltr" }, a.src.label || "—")),
+          h("span", null, a.src.kind === "wan" ? "من خط النت مباشرة" : "من الواي فاي والكابلات (تقريبي)"),
+          h("span", null, "اتصرف من آخر مرة كتبت المتبقي ", h("b", { class: "num" }, ((a.since || 0) / GIB).toFixed(2)), " جيجا")),
+        h("p", { class: "hint" }, "اكتب المتبقي من My WE كل كام يوم عشان الرقم يفضل مظبوط على رقم الشركة. العداد بيكمّل لحد وانت قافل اللوحة، إلا لو الراوتر اتعمله ريستارت."),
+        h("div", { class: "form-actions" }, h("button", { class: "btn ghost", onclick: () => { lsSet("rpLandAuto", null); paint(); onChange(); toast("العداد اتوقف", "ok"); } }, "وقّف المتابعة التلقائية")));
+      return;
+    }
+    const find = h("button", { class: "btn primary", onclick: (e) => busy(e.currentTarget, async () => {
+      const { found, keys } = await findCounters();
+      const src = pickSource(found);
+      if (!src) {
+        pre.textContent = Object.entries(keys).map(([k, v]) => k + ": " + v.join(", ")).join("\n") || "—";
+        paint("none");
+        return;
+      }
+      lsSet("rpLandAuto", { src, lasts: {}, since: 0 });
+      await landAutoTick();
+      paint(); onChange();
+      toast("لقيت عداد في الراوتر، والباقة بقت بتتابع لوحدها", "ok");
+    }) }, [ic("activity"), "دوّر على عداد في الراوتر"]);
+    box.append(
+      h("p", { class: "muted", style: "margin-top:0" }, "اللوحة تقدر تدوّر في صفحات الراوتر على عداد للنت اللي اتصرف. لو لقته، هتتابع الباقة لوحدها بدل ما تكتب المتبقي كل شوية. البحث بيقرا بس ومش بيغيّر أي حاجة في الراوتر."),
+      h("div", { class: "form-actions" }, find),
+      msg === "none" ? h("div", { class: "note warn", style: "margin-top:12px" }, "ملقتش عداد استهلاك في صفحات الراوتر ده. ابعتلنا أسماء الخانات اللي تحت عشان ندوّر فيها بنفسنا (الأسماء بس، من غير قيم ولا باسوردات).") : "",
+      msg === "none" ? h("div", { class: "diag" }, pre, copy) : "");
+    if (msg === "none") { pre.classList.remove("hidden"); copy.classList.remove("hidden"); }
+  }
+  paint();
+  box.refresh = () => { if (landAuto()) paint(); };   // after each reading; leaves a "not found" result on screen
+  return box;
 }
 /* ---------- smart speed: the fastest speed that still makes the plan last until renewal ----------
  * speed = (GB left / days left) spread over the hours a day the user is online. Recomputed every time the page opens,
@@ -2645,6 +2774,7 @@ function landPlanPage(main) {
       if (left.value === "" || !(l >= 0) || l > g) { toast("المتبقي لازم يكون رقم من 0 لحد حجم الباقة", "bad"); return; }
       if (!(d >= 1 && d <= 31)) { toast("يوم التجديد من 1 لـ 31", "bad"); return; }
       lsSet("rpLandPlan", { gb: g, left: l, day: d, at: Date.now() });
+      const a = landAuto(); if (a) { a.since = 0; lsSet("rpLandAuto", a); }   // the new number already includes everything so far
       summary.replaceChildren(landCard() || empty());
       smart.refresh();
       toast("اتحفظ", "ok");
@@ -2652,10 +2782,18 @@ function landPlanPage(main) {
     h("p", { class: "hint" }, "كل ما تحدّث المتبقي، الحساب بيبقى أدق. الأرقام بتتحفظ في المتصفح ده بس."));
   const smart = smartCard(() => {
     const lp = landPlan();
-    return lp ? { leftGB: lp.left, daysLeft: planCycle(lp.day).left, age: Math.floor((Date.now() - lp.at) / 86400000) } : null;
+    return lp ? { leftGB: landLeftNow(lp), daysLeft: planCycle(lp.day).left, age: landAuto() ? 0 : Math.floor((Date.now() - lp.at) / 86400000) } : null;
   });
+  const refresh = () => { summary.replaceChildren(landCard() || empty()); smart.refresh(); if (auto) auto.refresh(); };
+  const auto = !DRV ? autoCard(refresh) : null;   // the counter search speaks the ZTE landline interface
   main.replaceChildren(pageHead("الباقة", "استهلاك باقة النت الأرضي"), h("div", { class: "grid cols-2" }, box, summary),
+    auto ? h("div", { style: "margin-top:16px" }, auto) : null,
     h("div", { style: "margin-top:16px" }, smart));
+  autoTimer = setInterval(async () => {
+    if (!currentView || currentView.name !== "plan" || !landAuto()) return;
+    try { await landAutoTick(); refresh(); } catch {}
+  }, 30000);
+  if (landAuto()) landAutoTick().then(refresh).catch(() => {});
 }
 
 TOOLS.plan = async (main) => {
@@ -3060,6 +3198,11 @@ setInterval(() => {
   if ($("#app").classList.contains("hidden") || !Object.keys(capConf()).length) return;
   if (currentView && currentView.name === "caps") return;
   capTick().catch(() => {});
+}, 60000);
+// automatic landline tracking keeps counting on every page too (the plan page refreshes itself every 30 s)
+setInterval(() => {
+  if ($("#app").classList.contains("hidden") || !landAuto() || (currentView && currentView.name === "plan")) return;
+  landAutoTick().catch(() => {});
 }, 60000);
 $$(".side a").forEach((a) => a.setAttribute("aria-label", a.textContent.trim()));
 setMini(!!lsGet("rpSideMini", false));
