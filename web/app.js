@@ -2942,7 +2942,17 @@ const capDay = () => lsGet("rpCapDay", 0) || (landPlan() || lsGet("rpPlan", null
 const hasBytes = (d) => d.bytes !== null && d.bytes !== undefined;
 async function capDevices() {
   if (DRV) return ((await dcall(() => DRV.devices())) || []).map((d) => ({ ...d, name: devName(d) }));
-  return (await loadNet()).list;
+  const list = (await loadNet()).list;
+  // a per-device counter table the deep scan found somewhere else in the router (rpDevSrc {page, lua, obj, macKey, keys})
+  const src = lsGet("rpDevSrc", null);
+  if (src) {
+    try {
+      const rows = objs(await read(src.page, [src.lua]), src.lua, src.obj);
+      const by = new Map(rows.map((r) => [normMac(r[src.macKey]), src.keys.reduce((s, k) => s + (Number(r[k]) || 0), 0)]));
+      for (const d of list) if (!hasBytes(d) && by.has(normMac(d.mac))) d.bytes = by.get(normMac(d.mac));
+    } catch (e) { if (e.message === "login") throw e; }
+  }
+  return list;
 }
 async function capCut(d) {
   if (DRV) { if (!DRV.block) return false; await dcall(() => DRV.block(d)); return true; }
@@ -3104,12 +3114,130 @@ TOOLS.caps = async (main) => {
   }, 30000);
 };
 
+/* ---------- deep scan: every page of the router (read only) for usage counters hidden somewhere ----------
+ * A web page can't see other devices' traffic; only the router counts it. Many routers keep counters the menus don't
+ * show: per device (a table with MAC addresses), or per cable port / Wi-Fi network. The scan reads every page in
+ * CATALOG and keeps what it finds: rpDevSrc (per device, merged in capDevices) or rpIfSrc (per port / Wi-Fi). */
+const isWanItem = (f) => /wan|internet|dsl|ppp/i.test(`${f.lua} ${f.obj} ${f.label}`) && !/wlan|ssid|lan(?!g)|wifi|eth/i.test(`${f.lua} ${f.obj} ${f.label}`);
+async function deepScan(onStep) {
+  const pages = [...new Set(CATALOG.flatMap(([, items]) => items.map(([p]) => p)))];
+  const dev = [], ifs = [], report = [];
+  for (let i = 0; i < pages.length; i++) {
+    const page = pages[i];
+    onStep(i + 1, pages.length);
+    let res;
+    try { res = await read(page, null); } catch (e) { if (e.message === "login") throw e; continue; }
+    for (const [lua, r] of Object.entries(res || {})) for (const [obj, items] of Object.entries((r && r.objs) || {})) {
+      if (!items.length) continue;
+      const keys = [...new Set(items.flatMap((it) => Object.keys(it)))];
+      const counters = keys.filter((k) => isCounterKey(k) && items.some((it) => /^\d+$/.test(String(it[k] ?? ""))));
+      const macKey = keys.find((k) => items.some((it) => MAC_RE.test(String(it[k] || ""))));
+      report.push(`${page} / ${lua} / ${obj} [${items.length}]: ${keys.join(", ")}`);   // field names only, never values
+      if (!counters.length) continue;
+      if (macKey) dev.push({ page, lua, obj, macKey, keys: counters });
+      else items.forEach((it, idx) => counters.forEach((key) => ifs.push({ page, lua, obj, id: it._InstID || String(idx), key,
+        label: it.Alias || it.AliasName || it.ESSID || it.SSID || it.Name || it.InterfaceName || it.WANCName || it._InstID || obj })));
+    }
+  }
+  return { dev, ifs, report };
+}
+const ifSrc = () => { const s = lsGet("rpIfSrc", null); return s && s.items && s.items.length ? s : null; };
+const ifLabel = (l) => { const en = PREF.lang === "en";   // the label sits in a data-notr element, so pick the language here
+  return /ssid|wlan|wifi|wl\d/i.test(l) ? (en ? "Wi-Fi " : "واي فاي ") + l : /lan|eth|port/i.test(l) ? (en ? "Cable " : "كابل ") + l : l; };
+// per port / Wi-Fi network: growth of each counter, per month and per day. rpIfUse {cycle, lasts, ifs: {id: {used, day, dayUsed, label}}}
+let ifBusy = false;
+async function ifTick() {
+  const s = ifSrc();
+  if (!s || ifBusy) return null;
+  ifBusy = true;
+  try {
+    const now = await readSource(s);
+    const cyc = planCycle(capDay()).start.toDateString(), today = new Date().toDateString();
+    let u = lsGet("rpIfUse", null);
+    if (!u || u.cycle !== cyc) u = { cycle: cyc, lasts: (u && u.lasts) || {},
+      ifs: Object.fromEntries(Object.entries((u && u.ifs) || {}).map(([k, e]) => [k, { ...e, used: 0 }])) };
+    u.lasts = u.lasts || {};
+    for (const it of s.items) {
+      const k = `${it.page}|${it.lua}|${it.obj}|${it.id}|${it.key}`, v = now[k];
+      if (v === undefined) continue;
+      const g = `${it.page}|${it.lua}|${it.obj}|${it.id}`;
+      const e = u.ifs[g] = u.ifs[g] || { used: 0, day: today, dayUsed: 0, label: it.label };
+      const last = u.lasts[k];
+      if (last !== undefined) {
+        let d = v - last;
+        if (d < 0) d = last > 3.5e9 && v < 1e9 ? v + 4294967296 - last : v;   // 32-bit wrap, else the router restarted
+        e.used += d;
+        if (e.day !== today) { e.day = today; e.dayUsed = 0; }
+        e.dayUsed = (e.dayUsed || 0) + d;
+      }
+      u.lasts[k] = v;
+    }
+    lsSet("rpIfUse", u);
+    return u;
+  } finally { ifBusy = false; }
+}
+function ifUsageCard() {
+  const list = h("div", { class: "devices" });
+  const el = h("div", { class: "card", style: "margin-top:16px" },
+    h("h3", null, [ic("chart"), "حسب الكابل والواي فاي"],
+      h("button", { class: "btn small ghost sp", onclick: () => { lsSet("rpIfSrc", null); lsSet("rpIfUse", null); route(); } }, "وقّف")),
+    h("p", { class: "hint", style: "margin-top:0" }, "الراوتر ده بيعدّ لكل كابل ولكل شبكة واي فاي، مش لكل جهاز. الجهاز اللي لوحده على كابل ده استهلاكه بالظبط، والواي فاي بيبقى مجموع كل الأجهزة اللي عليه."),
+    list);
+  const gb = (b) => { const g = b / GIB; return g >= 100 ? g.toFixed(0) : g >= 10 ? g.toFixed(1) : g.toFixed(2); };
+  function paint() {
+    const u = lsGet("rpIfUse", null), today = new Date().toDateString();
+    const rows = Object.entries((u && u.ifs) || {}).map(([k, e]) => ({ k, e, day: e.day === today ? e.dayUsed || 0 : 0 }));
+    rows.sort((a, b) => b.e.used - a.e.used);
+    const top = Math.max(1, ...rows.map((r) => r.e.used));
+    swapList(list, rows.length ? rows.map(({ k, e, day }) => h("div", { class: "device cap-row", "data-key": k },
+      h("div", { class: "ico" }, devIcon({ host: e.label, conn: /ssid|wlan|wifi/i.test(e.label) ? "واي فاي" : "كابل" })),
+      h("div", { class: "cap-main" },
+        h("div", { class: "name", "data-notr": "" }, ifLabel(e.label)),
+        h("div", { class: "meta" }, h("span", null, "النهارده ", h("b", { class: "num" }, gb(day)), " جيجا"), h("span", null, "الشهر ده ", h("b", { class: "num" }, gb(e.used)), " جيجا")),
+        planBar({ pct: (e.used / top) * 100 })))) : [h("div", { class: "empty", "data-key": "none" }, "بيبدأ يعدّ… ارجع بعد شوية.")]);
+  }
+  paint();
+  return { el, paint };
+}
+function scanCard() {
+  const out = h("div");
+  const prog = h("p", { class: "hint" });
+  const run = h("button", { class: "btn primary", onclick: (e) => busy(e.currentTarget, async () => {
+    const { dev, ifs, report } = await deepScan((i, n) => { prog.textContent = `بيدوّر… صفحة ${i} من ${n}`; });
+    prog.textContent = "";
+    const lan = ifs.filter((f) => !isWanItem(f)), wan = ifs.filter(isWanItem);
+    if (dev.length) { lsSet("rpDevSrc", dev[0]); toast("لقيت عداد لكل جهاز! الصفحة هتبدأ تعدّ لكل جهاز", "ok"); route(); return; }
+    if (lan.length) { lsSet("rpIfSrc", { items: lan }); lsSet("rpIfUse", null); await ifTick().catch(() => {}); toast("لقيت عدادات للكابلات والواي فاي", "ok"); route(); return; }
+    const pre = h("pre", { class: "diag-keys", "data-notr": "", dir: "ltr" }, report.join("\n") || "—");
+    out.replaceChildren(
+      h("div", { class: "note warn", style: "margin-top:12px" }, "دوّرت في كل صفحات الراوتر وملقتش عداد لكل جهاز ولا لكل كابل أو واي فاي. يعني الراوتر ده فعلًا مش بيعدّ غير النت كله."),
+      wan.length ? h("div", { class: "note info", style: "margin-top:10px" }, "بس لقيت عداد النت كله، فتقدر تتابع الباقة كلها تلقائي من صفحة الباقة.", " ", h("a", { href: "#plan" }, "افتح الباقة")) : "",
+      h("details", { class: "diag" }, h("summary", null, "اللي لقيته في الراوتر (أسماء الخانات بس)"),
+        h("p", { class: "hint" }, "لو ابعتهالنا نقدر ندوّر فيها بنفسنا. مفيهاش أي قيم ولا باسوردات."), pre,
+        h("button", { class: "btn small", onclick: async () => { try { await navigator.clipboard.writeText(pre.textContent); toast("اتنسخت", "ok"); } catch { toast("مقدرتش أنسخ. حدد النص وانسخه بإيدك", "bad"); } } }, "انسخ")));
+  }) }, [ic("activity"), "دوّر في كل صفحات الراوتر"]);
+  return h("div", { class: "card", style: "margin-top:16px" },
+    h("h3", null, [ic("activity"), "دوّر على عداد مستخبي"]),
+    h("p", { class: "muted", style: "margin-top:0" }, "مفيش موقع ولا برنامج يقدر يشوف استهلاك جهاز تاني من برة، لازم الراوتر هو اللي يعدّ. بس راوترات كتير بتعدّ في صفحات مش ظاهرة في القوايم، لكل جهاز أو لكل كابل وواي فاي. الزرار ده بيقرا كل صفحات الراوتر (قراية بس، مش بيغيّر حاجة) ويدوّر على أي عداد."),
+    h("div", { class: "form-actions" }, run), prog, out);
+}
+
 /* ---------- how much each device used (today / this month) ----------
- * Same counting as the caps above (capTick, rpDevUse): only routers that keep a byte counter per device can show it. */
+ * Same counting as the caps above (capTick, rpDevUse): only routers that keep a byte counter per device can show it;
+ * the deep scan can find such counters on other pages, or per port / Wi-Fi network instead. */
 TOOLS.usage = async (main) => {
   const head = pageHead("استهلاك الأجهزة", "كل جهاز صرف قد إيه من الباقة");
   let devs = await capDevices();
-  if (!devs.some(hasBytes)) { main.replaceChildren(head, capNoCount(devs)); return; }
+  const ifc = ifSrc() ? ifUsageCard() : null;
+  if (ifc) ifTick().then(() => ifc.paint()).catch(() => {});
+  if (!devs.some(hasBytes)) {
+    main.replaceChildren(head, ifc ? ifc.el : capNoCount(devs), !DRV && !ifc ? scanCard() : "");
+    if (ifc) autoTimer = setInterval(async () => {
+      if (!currentView || currentView.name !== "usage") return;
+      try { await ifTick(); ifc.paint(); } catch {}
+    }, 30000);
+    return;
+  }
   let u = (await capTick(devs)) || lsGet("rpDevUse", { devs: {} });
   let span = lsGet("rpUsageSpan", "month");
   const today = () => new Date().toDateString();
@@ -3150,11 +3278,12 @@ TOOLS.usage = async (main) => {
       h("div", { class: "plan-facts" }, h("span", null, "المجموع: ", totalEl), countEl, sinceEl),
       listEl,
       h("p", { class: "hint" }, "الراوتر بيعدّ لكل جهاز، واللوحة بتجمع العداد ده. لو قفلت اللوحة العد بيكمّل على الراوتر وبيتحسب لما تفتحها، إلا لو الراوتر اتعمله ريستارت. أول مرة اللوحة تشوف جهاز بتبدأ تعدّ له من اللحظة دي، فأرقام أول يوم ممكن تبقى أقل من الحقيقة.")),
+    ifc ? ifc.el : "",
     h("div", { class: "quick-links", style: "margin-top:12px" }, h("a", { class: "btn", href: "#caps" }, [ic("pie"), "حط حد استهلاك لجهاز"])));
   paint();
   autoTimer = setInterval(async () => {
     if (!currentView || currentView.name !== "usage") return;
-    try { devs = await capDevices(); const nu = await capTick(devs); if (nu) u = nu; paint(); } catch {}
+    try { devs = await capDevices(); const nu = await capTick(devs); if (nu) u = nu; paint(); if (ifc) { await ifTick(); ifc.paint(); } } catch {}
   }, 30000);
 };
 
@@ -3335,6 +3464,11 @@ setInterval(() => {
   if ($("#app").classList.contains("hidden") || (!Object.keys(capConf()).length && !Object.keys(lsGet("rpDevUse", {}).devs || {}).length)) return;
   if (currentView && (currentView.name === "caps" || currentView.name === "usage")) return;
   capTick().catch(() => {});
+}, 60000);
+// per cable / Wi-Fi counters (found by the deep scan) keep counting on every page too
+setInterval(() => {
+  if ($("#app").classList.contains("hidden") || !ifSrc() || (currentView && currentView.name === "usage")) return;
+  ifTick().catch(() => {});
 }, 60000);
 // automatic landline tracking keeps counting on every page too (the plan page refreshes itself every 30 s)
 setInterval(() => {

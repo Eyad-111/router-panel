@@ -686,5 +686,20 @@ window.RP_EN = {
   "الاستهلاك": "Usage",
   "المجموع:": "Total:",
   "الراوتر بيعدّ لكل جهاز، واللوحة بتجمع العداد ده. لو قفلت اللوحة العد بيكمّل على الراوتر وبيتحسب لما تفتحها، إلا لو الراوتر اتعمله ريستارت. أول مرة اللوحة تشوف جهاز بتبدأ تعدّ له من اللحظة دي، فأرقام أول يوم ممكن تبقى أقل من الحقيقة.": "The router counts for each device and the panel adds that counter up. If you close the panel, the router keeps counting and it's added when you open it again, unless the router restarts. The panel starts counting a device the first time it sees it, so the first day's numbers can be lower than the real ones.",
-  "حط حد استهلاك لجهاز": "Set a usage limit for a device"
+  "حط حد استهلاك لجهاز": "Set a usage limit for a device",
+  "حسب الكابل والواي فاي": "By cable and Wi-Fi",
+  "وقّف": "Stop",
+  "الراوتر ده بيعدّ لكل كابل ولكل شبكة واي فاي، مش لكل جهاز. الجهاز اللي لوحده على كابل ده استهلاكه بالظبط، والواي فاي بيبقى مجموع كل الأجهزة اللي عليه.": "This router counts per cable and per Wi-Fi network, not per device. A device alone on a cable shows its exact usage; a Wi-Fi network shows the total of every device on it.",
+  "بيبدأ يعدّ… ارجع بعد شوية.": "Starting to count… come back in a bit.",
+  "بيدوّر… صفحة": "Searching… page",
+  "لقيت عداد لكل جهاز! الصفحة هتبدأ تعدّ لكل جهاز": "Found a per-device counter! The page will start counting each device",
+  "لقيت عدادات للكابلات والواي فاي": "Found counters for the cables and Wi-Fi",
+  "دوّرت في كل صفحات الراوتر وملقتش عداد لكل جهاز ولا لكل كابل أو واي فاي. يعني الراوتر ده فعلًا مش بيعدّ غير النت كله.": "Searched every router page and found no per-device, per-cable or per-Wi-Fi counter. This router really only counts the total internet use.",
+  "بس لقيت عداد النت كله، فتقدر تتابع الباقة كلها تلقائي من صفحة الباقة.": "But it found the total internet counter, so you can track the whole plan automatically from the plan page.",
+  "افتح الباقة": "Open the plan",
+  "اللي لقيته في الراوتر (أسماء الخانات بس)": "What was found in the router (field names only)",
+  "لو ابعتهالنا نقدر ندوّر فيها بنفسنا. مفيهاش أي قيم ولا باسوردات.": "Send it to us and we can look through it ourselves. It contains no values or passwords.",
+  "دوّر في كل صفحات الراوتر": "Search every router page",
+  "دوّر على عداد مستخبي": "Look for a hidden counter",
+  "مفيش موقع ولا برنامج يقدر يشوف استهلاك جهاز تاني من برة، لازم الراوتر هو اللي يعدّ. بس راوترات كتير بتعدّ في صفحات مش ظاهرة في القوايم، لكل جهاز أو لكل كابل وواي فاي. الزرار ده بيقرا كل صفحات الراوتر (قراية بس، مش بيغيّر حاجة) ويدوّر على أي عداد.": "No website or app can see another device's usage from outside; the router has to do the counting. But many routers count on pages that aren't in the menus, per device or per cable and Wi-Fi. This button reads every router page (read only, it changes nothing) and looks for any counter."
 };
