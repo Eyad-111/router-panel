@@ -489,6 +489,12 @@ html[dir="ltr"] .speed-val { justify-content: flex-start; }
   .device .acts { grid-column: 1 / -1; justify-content: flex-start; }
 }
 
+/* ---------- smart speed ---------- */
+.smart-hours { align-items: center; gap: 8px; font-size: 13.5px; color: var(--muted); margin: 4px 0 14px; }
+.smart-big { font-size: 15px; color: var(--muted); display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; }
+.smart-big b { font-size: 34px; font-weight: 700; color: var(--text); letter-spacing: -.02em; }
+.smart-big .badge { align-self: center; }
+
 /* ---------- device caps ---------- */
 .cap-main { display: grid; gap: 4px; min-width: 0; }
 .cap-main .plan-bar { height: 4px; max-width: 320px; margin-top: 2px; }

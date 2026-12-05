@@ -425,6 +425,22 @@ const Direct = (() => {
     if (action === "Restart" || action === "Reset") loggedIn = false;
     return res;
   });
+  // The shape of a settings page: the data files it loads and the form fields it shows (ids, names, choices; never
+  // values). Used to learn pages the panel doesn't drive yet, such as Traffic Policing, from the user's own router.
+  const formInfo = (page) => locked(async () => {
+    const [, html] = await loadPage(page);
+    const luas = [...new Set([...html.matchAll(/common_page\/(\w+?)_lua\.lua/g)].map((m) => m[1]))];
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const fields = [...doc.querySelectorAll("input,select,textarea")]
+      .filter((e) => (e.id || e.name) && e.type !== "password" && !/token|sess|pass/i.test(e.id + e.name))
+      .slice(0, 120)
+      .map((e) => {
+        const f = { tag: e.tagName.toLowerCase(), type: e.getAttribute("type") || "", id: e.id || "", name: e.getAttribute("name") || "" };
+        if (e.tagName === "SELECT") f.options = [...e.options].slice(0, 20).map((o) => o.value + "=" + o.textContent.trim().slice(0, 30));
+        return f;
+      });
+    return { page, luas, fields };
+  });
   // the router lets one admin in at a time
   const BUSY = "Another user is configuring";
   const BUSY_MSG = "الراوتر بيسمح لحد واحد بس يبقى داخل، وفيه جهاز تاني داخل دلوقتي (أو جلسة قديمة لسه مفتوحة). " +
@@ -512,6 +528,7 @@ const Direct = (() => {
       if (!loggedIn) return [401, { error: "login" }];
       if (path === "logout") { await logout(); return [200, { ok: true }]; }
       if (path === "read") return [200, { luas: await read(String(b.page || ""), b.luas ? b.luas.map(String) : null) }];
+      if (path === "form") return [200, await formInfo(String(b.page || ""))];
       if (path === "write") {
         const res = await write(String(b.page || ""), String(b.lua || ""), String(b.action || "Apply"),
           (b.fields || []).map(([k, v]) => [String(k), v == null ? "" : String(v)]));
@@ -2507,6 +2524,104 @@ function landCard(compact) {
   const p = landPlan();
   return p ? planCard({ used: Math.max(0, p.gb - p.left) * GIB }, p, compact, p.at) : null;
 }
+/* ---------- smart speed: the fastest speed that still makes the plan last until renewal ----------
+ * speed = (GB left / days left) spread over the hours a day the user is online. Recomputed every time the page opens,
+ * so saving data today raises tomorrow's speed and heavy use lowers it. rpSmart {on, hours}. Applying the speed on the
+ * router needs that router's speed page; until the panel knows it, the card says what to set by hand and can read the
+ * page's layout from the router so it can be added. */
+const smartConf = () => Object.assign({ on: false, hours: 6 }, lsGet("rpSmart", {}));
+function smartCalc(leftGB, daysLeft, hours) {
+  const perDay = leftGB / Math.max(0.5, daysLeft);
+  return { perDay, mbps: (perDay * 8000) / (Math.max(1, Math.min(24, hours)) * 3600) };   // GB/day -> megabit/s
+}
+async function lineMbps() {
+  try {
+    if (DRV) { const st = DRV.status ? await soft(dcall(() => DRV.status())) : null; return st && st.down ? st.down / 1000 : 0; }
+    const r = objs(await read("Internet_AdminInternetStatus_DSL", ["internet_dsl_interface"]), "internet_dsl_interface")[0] || {};
+    return Number(r.Downstream_current_rate) / 1000 || 0;
+  } catch (e) { if (e.message === "login") throw e; return 0; }
+}
+// put things the panel changed back the way they were: smart speed off, devices cut by their caps get internet back
+async function resetAll() {
+  if (!(await confirmBox({ title: "رجّع كل حاجة لطبيعتها؟", text: "أي تحديد سرعة اللوحة حطته هيتشال، والأجهزة اللي اتقطعت بسبب حدود الاستهلاك هيرجعلها النت والحدود هتتشال.", ok: "رجّع" }))) return false;
+  lsSet("rpSmart", Object.assign(smartConf(), { on: false }));
+  const conf = capConf(), cut = Object.entries(conf).filter(([, c]) => c.cut);
+  let devs = [];
+  if (cut.length) devs = await capDevices().catch(() => []);
+  for (const [mac] of cut) await capRestore(mac, devs).catch((e) => { if (e.message === "login") throw e; });
+  lsSet("rpCaps", {});
+  toast("رجعت كل حاجة لطبيعتها", "ok");
+  return true;
+}
+// get(): {leftGB, daysLeft, age (days since the numbers were read; 0 when they come from the router)} or null
+function smartCard(get) {
+  const box = h("div", { class: "card smart" });
+  let line = 0;
+  const conf = smartConf();
+  const hours = h("input", { type: "number", min: "1", max: "24", value: conf.hours, class: "cap-in" });
+  const out = h("div");
+  const diag = h("div");
+  function paint() {
+    const d = get(), c = smartConf();
+    if (!d) { out.replaceChildren(h("p", { class: "muted" }, "اكتب الباقة والمتبقي الأول، واللوحة هتحسب السرعة المناسبة.")); return; }
+    const s = smartCalc(d.leftGB, d.daysLeft, Number(hours.value) || c.hours);
+    const enough = line && s.mbps >= line;
+    out.replaceChildren(
+      h("div", { class: "smart-big" }, h("b", { class: "num" }, s.mbps >= 10 ? s.mbps.toFixed(0) : s.mbps.toFixed(1)), " ميجا"),
+      h("div", { class: "plan-facts" },
+        h("span", null, "نصيبك في اليوم ", h("b", null, s.perDay.toFixed(1)), " جيجا"),
+        h("span", null, "فاضل ", h("b", null, d.leftGB.toFixed(1)), " جيجا في ", h("b", null, Math.ceil(d.daysLeft)), " يوم"),
+        line ? h("span", null, "سرعة خطك ", h("b", null, line.toFixed(0)), " ميجا") : null),
+      enough ? h("div", { class: "note ok", style: "margin-top:10px" }, "سرعتك الكاملة مش هتخلّص الباقة بدري لو استخدمت النت الساعات دي. مش محتاج تحدد سرعة.")
+        : h("div", { class: "note info", style: "margin-top:10px" }, `لو النت فضل على ${s.mbps.toFixed(1)} ميجا، الباقة هتكمل لحد التجديد حتى لو استخدمته ${hours.value || c.hours} ساعة كل يوم. وكل ما توفّر، السرعة دي بتعلى.`),
+      d.age >= 3 ? h("div", { class: "note warn", style: "margin-top:10px" }, "المتبقي ده قديم. حدّثه من My WE عشان السرعة تتحسب صح.") : "");
+  }
+  hours.addEventListener("input", () => { const v = Number(hours.value); if (v >= 1 && v <= 24) lsSet("rpSmart", Object.assign(smartConf(), { hours: v })); paint(); });
+
+  const onBtn = h("button", { class: "btn primary", onclick: (e) => busy(e.currentTarget, async () => {
+    if (!get()) throw new Error("اكتب الباقة والمتبقي الأول");
+    showApply();
+  }) }, [ic("gauge"), "طبّق على الراوتر"]);
+  const resetBtn = h("button", { class: "btn", onclick: (e) => busy(e.currentTarget, async () => { if (await resetAll()) { diag.replaceChildren(); paint(); } }) }, [ic("undo"), "رجّع كل حاجة لطبيعتها"]);
+
+  // applying the speed on the router: not wired for any router yet, so explain and offer to read the router's speed page
+  function showApply() {
+    const d = get(); const s = d ? smartCalc(d.leftGB, d.daysLeft, Number(hours.value) || 6) : null;
+    const kbps = s ? Math.max(256, Math.round(s.mbps * 1000)) : 0;
+    const zte = !DRV && FAMILY === "zte" && DIRECT;
+    const pre = h("pre", { class: "diag-keys hidden", "data-notr": "", dir: "ltr" });
+    const copy = h("button", { class: "btn small hidden", onclick: async () => { try { await navigator.clipboard.writeText(pre.textContent); toast("اتنسخت", "ok"); } catch { toast("مقدرتش أنسخ. حدد النص وانسخه بإيدك", "bad"); } } }, "انسخ");
+    const readBtn = zte ? h("button", { class: "btn small", onclick: (e) => busy(e.currentTarget, async () => {
+      const info = {};
+      for (const page of ["Internet_QoS_speed", "Internet_QoS_type", "Internet_QoS_Basic"]) {
+        const f = await call("form", { page });
+        const data = await read(page, null).catch(() => ({}));
+        info[page] = { luas: f.luas, fields: f.fields, objects: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, Object.fromEntries(Object.entries(v.objs || {}).map(([o, items]) => [o, { count: items.length, keys: Object.keys(items[0] || {}) }]))])) };
+      }
+      pre.textContent = JSON.stringify(info, null, 1);
+      pre.classList.remove("hidden"); copy.classList.remove("hidden");
+    }) }, "اقرا صفحة السرعة من الراوتر") : null;
+    diag.replaceChildren(h("div", { class: "note warn", style: "margin-top:12px" },
+      "اللوحة لسه مش بتعرف تغيّر السرعة في الراوتر ده لوحدها.",
+      h("br"), kbps ? `لحد ما ده يتضاف، حط السرعة دي بإيدك: صفحة الراوتر الأصلية > Internet > QoS > Traffic Policing، والسرعة ${kbps} kbps.` : ""),
+      zte ? h("div", { class: "diag" },
+        h("p", { class: "hint" }, "عشان اللوحة تغيّر السرعة لوحدها، دوس الزرار ده وابعتلنا اللي يظهر. ده شكل صفحة السرعة بس (أسماء الخانات واختياراتها)، من غير باسوردات."),
+        h("div", { class: "row" }, readBtn, copy), pre) : "");
+  }
+
+  box.append(
+    h("h3", null, [ic("gauge"), "السرعة الذكية"]),
+    h("p", { class: "muted", style: "margin-top:0" }, "اللوحة بتحسب أعلى سرعة تخلي الباقة تكمل لحد التجديد، على حسب بتستخدم النت كام ساعة في اليوم، وبتعيد الحساب كل يوم."),
+    h("div", { class: "row smart-hours" }, h("span", null, "بستخدم النت حوالي"), hours, h("span", null, "ساعة في اليوم")),
+    out,
+    h("div", { class: "form-actions" }, onBtn, resetBtn),
+    diag);
+  paint();
+  lineMbps().then((m) => { line = m; paint(); }).catch(() => {});
+  box.refresh = paint;
+  return box;
+}
+
 function landPlanPage(main) {
   const p = lsGet("rpLandPlan", null) || {};
   const gb = h("input", { type: "number", min: "1", max: "5000", step: "1", value: p.gb || "", placeholder: "مثلًا 140" });
@@ -2531,10 +2646,16 @@ function landPlanPage(main) {
       if (!(d >= 1 && d <= 31)) { toast("يوم التجديد من 1 لـ 31", "bad"); return; }
       lsSet("rpLandPlan", { gb: g, left: l, day: d, at: Date.now() });
       summary.replaceChildren(landCard() || empty());
+      smart.refresh();
       toast("اتحفظ", "ok");
     } }, "احفظ")),
     h("p", { class: "hint" }, "كل ما تحدّث المتبقي، الحساب بيبقى أدق. الأرقام بتتحفظ في المتصفح ده بس."));
-  main.replaceChildren(pageHead("الباقة", "استهلاك باقة النت الأرضي"), h("div", { class: "grid cols-2" }, box, summary));
+  const smart = smartCard(() => {
+    const lp = landPlan();
+    return lp ? { leftGB: lp.left, daysLeft: planCycle(lp.day).left, age: Math.floor((Date.now() - lp.at) / 86400000) } : null;
+  });
+  main.replaceChildren(pageHead("الباقة", "استهلاك باقة النت الأرضي"), h("div", { class: "grid cols-2" }, box, summary),
+    h("div", { style: "margin-top:16px" }, smart));
 }
 
 TOOLS.plan = async (main) => {
@@ -2544,6 +2665,10 @@ TOOLS.plan = async (main) => {
   const gb = h("input", { type: "number", min: "1", max: "5000", step: "1", value: plan ? plan.gb : "", placeholder: "مثلًا 140" });
   const day = h("input", { type: "number", min: "1", max: "31", value: plan ? plan.day : "", placeholder: "مثلًا 15" });
   const summary = h("div", null, planCard(u, plan) || h("div", { class: "empty" }, u ? "اكتب حجم باقتك ويوم التجديد، واللوحة هتحسبلك فاضل كام وهتخلص إمتى." : "الراوتر ده مش بيقول الاستهلاك."));
+  const smart = DRV.usage ? smartCard(() => {
+    const s = planSummary(u, plan);
+    return s ? { leftGB: s.leftGB, daysLeft: planCycle(plan.day).left, age: 0 } : null;
+  }) : null;
   const planBox = DRV.usage ? h("div", { class: "card" },
     h("h3", null, [ic("package"), "عداد الباقة"]),
     u ? h("p", { class: "muted", style: "margin-top:0" }, "اتصرف الشهر ده حسب عداد الراوتر: ", h("b", null, (u.used / 1073741824).toFixed(2) + " جيجا")) : null,
@@ -2554,6 +2679,7 @@ TOOLS.plan = async (main) => {
       if (!(d >= 1 && d <= 31)) { toast("يوم التجديد من 1 لـ 31", "bad"); return; }
       plan = { gb: g, day: d }; lsSet("rpPlan", plan);
       summary.replaceChildren(planCard(u, plan) || "");
+      if (smart) smart.refresh();
       toast("اتحفظت الباقة", "ok");
     } }, "احفظ")),
     h("p", { class: "hint" }, "الحساب ده من عداد الراوتر، والعداد بيبدأ من يوم معين في الشهر متظبط في صفحة الراوتر. لو الرقم مختلف عن رسالة الشركة، اعتمد على رسالة الشركة.")) : null;
@@ -2599,7 +2725,7 @@ TOOLS.plan = async (main) => {
   }
   main.replaceChildren(pageHead("الباقة والرسايل", "استهلاك الباقة ورصيدك ورسايل الشريحة"),
     planBox ? h("div", { class: "grid cols-2" }, planBox, summary) : null,
-    ussdBox, smsBox);
+    smart, ussdBox, smsBox);
 };
 
 /* ---------- per-device monthly data caps ----------
