@@ -7,11 +7,25 @@
   var BASE = me && /\/inject\.js(\?|$)/.test(me.src) ? me.src.replace(/inject\.js.*$/, "") : "https://su2sxw2.github.io/router-panel/web/";
   var gh = BASE.match(/^https:\/\/([\w-]+)\.github\.io\/([\w.-]+)\//);
   var ISSUES = gh ? "https://github.com/" + gh[1] + "/" + gh[2] + "/issues" : "";
-  if (window.__rpLoading) return;
+  // A small badge right away, so tapping the bookmark never looks like nothing happened.
+  function badge(text, bad) {
+    var b = document.getElementById("rpBadge");
+    if (!b) {
+      b = document.createElement("div"); b.id = "rpBadge"; b.dir = "rtl";
+      b.style.cssText = "position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;padding:10px 16px;border-radius:12px;font:600 15px system-ui,Tahoma,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.3);max-width:92vw;text-align:center;line-height:1.7;";
+      (document.body || document.documentElement).appendChild(b);
+    }
+    b.style.background = bad ? "#5a1f24" : "#13161d"; b.style.color = "#fff";
+    b.textContent = text;
+    if (bad) { b.style.cursor = "pointer"; b.onclick = function () { b.remove(); }; }
+    return b;
+  }
+  if (window.__rpLoading) { badge("📶 اللوحة بتحمّل، استنى ثواني…"); return; }
   if (!/^https?:$/.test(location.protocol) || /(^|\.)github\.io$/.test(location.hostname)) {
     alert("افتح صفحة الراوتر الأول (مثلًا 192.168.1.1)، وبعدين دوس على علامة اللوحة وانت عليها.");
     return;
   }
+  badge("📶 بحمّل لوحة الراوتر…");
 
   /* ---- which router is this? The panel speaks the web interface of newer ZTE routers only. ---- */
   var html = document.documentElement ? document.documentElement.outerHTML : "";
@@ -28,9 +42,11 @@
   // Some 4G routers load their whole page from scripts, so the page text has nothing to go on: ask their API instead.
   function probe() {
     function get(url, re) {
-      return fetch(url, { credentials: "same-origin", cache: "no-store" })
+      // some routers never answer unknown URLs: give up after 6 seconds instead of waiting forever
+      var slow = new Promise(function (ok) { setTimeout(function () { ok(false); }, 6000); });
+      return Promise.race([slow, fetch(url, { credentials: "same-origin", cache: "no-store" })
         .then(function (r) { return r.ok ? r.text() : ""; })
-        .then(function (t) { return re.test(t); }, function () { return false; });
+        .then(function (t) { return re.test(t); }, function () { return false; })]);
     }
     return get("/api/webserver/SesTokInfo", /<TokInfo>|<SesInfo>/i).then(function (lte) {
       if (lte) return "huawei-lte";
@@ -55,6 +71,7 @@
     FAMILY = f;
     if (FAMILY) return load();
     window.__rpLoading = false;
+    var b = document.getElementById("rpBadge"); if (b) b.remove();
     showUnsupported((brand() + " " + modelName()).trim());
   });
 
@@ -74,9 +91,9 @@
       document.write(page);
       document.close();
     })
-    .catch(function () {
+    .catch(function (e) {
       window.__rpLoading = false;
-      alert("مقدرتش أحمّل اللوحة. اتأكد إن النت شغال وجرب تاني.");
+      badge("مقدرتش أحمّل اللوحة (" + ((e && e.message) || e) + "). اتأكد إن النت شغال، واقفل أي مانع إعلانات أو VPN على الصفحة دي، وجرب تاني.", true);
     });
   }
 
