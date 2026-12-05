@@ -21,11 +21,25 @@
     if (/getpage\.lua|logintoken_lua|_sessionTmpToken|common_page\/\w+_lua\.lua/.test(html)) return "zte";   // ZTE, new interface (H188A, H168N v3)
     if (/GetRandCount\.asp|X_HW_Token/.test(html)) return "huawei-ont";                                    // Huawei fiber ONT (HG8145V5, HG8245)
     if (/name=["']csrf_param["']|\/api\/system\/(user_login|HostInfo|deviceinfo)|\/api\/ntwk\//i.test(html)) return "huawei-hg";  // Huawei HG630 V2, HG633, DG8045
+    if (/\/api\/webserver\/|SesTokInfo|\/api\/(monitoring|dialup|net)\//i.test(html)) return "huawei-lte";               // Huawei 4G/5G HiLink (B310, B311, B312, B315, B525, B535, B618)
+    if (/goform_(get|set)_cmd_process|goform\/goform/i.test(html)) return "zte-4g";                                     // ZTE 4G (MF283, MF286, MF971, MC801A)
     return "";
+  }
+  // Some 4G routers load their whole page from scripts, so the page text has nothing to go on: ask their API instead.
+  function probe() {
+    function get(url, re) {
+      return fetch(url, { credentials: "same-origin", cache: "no-store" })
+        .then(function (r) { return r.ok ? r.text() : ""; })
+        .then(function (t) { return re.test(t); }, function () { return false; });
+    }
+    return get("/api/webserver/SesTokInfo", /<TokInfo>|<SesInfo>/i).then(function (lte) {
+      if (lte) return "huawei-lte";
+      return get("/goform/goform_get_cmd_process?isTest=false&cmd=loginfo&_=" + Date.now(), /"loginfo"/).then(function (z) { return z ? "zte-4g" : ""; });
+    });
   }
   var FAMILY = family();
   function modelName() {
-    var m = (title + " " + html.slice(0, 200000)).match(/\b(HG\d{3,4}[A-Z]?\d?|DG\d{4}[A-Z]?|EG\d{4}[A-Z]?|HG8\d{3}[A-Z0-9]*|ZXHN\s?[A-Z]\d{3}[A-Z]?|[HF]\d{3}[A-Z]{0,2}|VN\d{3}(?:-F\d)?|Archer\s?[A-Z]{1,2}\d{2,4}|TD-W\d{4}[A-Z]?|VR\d{3,4})\b/);
+    var m = (title + " " + html.slice(0, 200000)).match(/\b(HG\d{3,4}[A-Z]?\d?|DG\d{4}[A-Z]?|EG\d{4}[A-Z]?|HG8\d{3}[A-Z0-9]*|ZXHN\s?[A-Z]\d{3}[A-Z]?|B\d{3}[a-z]?-\d{3}|E5\d{3}[A-Z]?|MF\d{3}[A-Z]?|MC\d{3}[A-Z]?|[HF]\d{3}[A-Z]{0,2}|VN\d{3}(?:-F\d)?|Archer\s?[A-Z]{1,2}\d{2,4}|TD-W\d{4}[A-Z]?|VR\d{3,4})\b/);
     return m ? m[1] : "";
   }
   function brand() {
@@ -36,13 +50,15 @@
     if (/d-?link/i.test(html)) return "D-Link";
     return "";
   }
-  if (!FAMILY) {
-    var name = (brand() + " " + modelName()).trim();
-    showUnsupported(name);
-    return;
-  }
-
   window.__rpLoading = true;
+  (FAMILY ? Promise.resolve(FAMILY) : probe()).then(function (f) {
+    FAMILY = f;
+    if (FAMILY) return load();
+    window.__rpLoading = false;
+    showUnsupported((brand() + " " + modelName()).trim());
+  });
+
+  function load() {
   var v = Date.now();
   fetch(BASE + "index.html?v=" + v, { cache: "no-store" })
     .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); })
@@ -62,6 +78,7 @@
       window.__rpLoading = false;
       alert("مقدرتش أحمّل اللوحة. اتأكد إن النت شغال وجرب تاني.");
     });
+  }
 
   /* What the page looks like, so support for this model can be added: titles, script and form names,
    * URLs the page uses. Never field values, cookies or anything typed. */
@@ -95,7 +112,7 @@
     function line(text, css) { var p = document.createElement("div"); p.textContent = text; if (css) p.style.cssText = css; card.appendChild(p); }
     line("📶 لوحة الراوتر", "font-weight:800;font-size:20px;margin-bottom:8px;color:#8e96d6");
     line(name ? "الراوتر ده (" + name + ") اللوحة لسه مش بتدعمه." : "الراوتر ده اللوحة لسه مش بتدعمه.", "font-weight:700;margin-bottom:8px");
-    line("اللوحة شغالة دلوقتي مع ZTE H188A وH168N (WE وفودافون وأورنج واتصالات)، وبشكل تجريبي مع Huawei HG630 وHG633 وDG8045 وراوترات الفايبر HG8145V5. موديلات زي ZTE H108N وTP-Link VN020 لسه مش مدعومة.", "margin-bottom:8px");
+    line("اللوحة شغالة دلوقتي مع ZTE H188A وH168N (WE وفودافون وأورنج واتصالات)، وبشكل تجريبي مع Huawei HG630 وHG633 وDG8045 وراوترات الفايبر HG8145V5، والراوترات الهوائي (4G) من Huawei زي B310 وB311 وB312 وB315 وB525 وB535 ومن ZTE زي MF283 وMF286. موديلات زي ZTE H108N وTP-Link VN020 لسه مش مدعومة.", "margin-bottom:8px");
     line("عايز الراوتر ده يتضاف؟ دوس \"انسخ معلومات الراوتر\" وابعتها" + (ISSUES ? " في صفحة الاقتراحات على GitHub" : "") + ". المعلومات دي عن شكل صفحة الراوتر بس، مفيهاش أي باسورد.", "color:#868c9b;font-size:14px;margin-bottom:12px");
     var box = document.createElement("textarea");
     box.readOnly = true; box.value = routerInfo(name);

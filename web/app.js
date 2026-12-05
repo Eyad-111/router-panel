@@ -176,8 +176,46 @@ const SHA_K = [
   0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
   0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
   0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2];
-function sha256hex(str) {
-  const bytes = new TextEncoder().encode(str);
+const utf8 = (s) => (typeof s === "string" ? new TextEncoder().encode(s) : s);
+const toHex = (b) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+const fromHex = (h) => new Uint8Array((h.match(/../g) || []).map((x) => parseInt(x, 16)));
+function sha256hex(str) { return toHex(sha256(utf8(str))); }
+function hmac256(key, msg) {
+  let k = utf8(key); const m = utf8(msg);
+  if (k.length > 64) k = sha256(k);
+  const ip = new Uint8Array(64 + m.length), op = new Uint8Array(96);
+  for (let i = 0; i < 64; i++) { ip[i] = (k[i] || 0) ^ 0x36; op[i] = (k[i] || 0) ^ 0x5c; }
+  ip.set(m, 64); op.set(sha256(ip), 64);
+  return sha256(op);
+}
+function pbkdf2sha256(pw, salt, iter) {   // one 32-byte block is all the routers ask for
+  const s = new Uint8Array(salt.length + 4); s.set(salt); s[salt.length + 3] = 1;
+  let u = hmac256(pw, s); const out = u.slice();
+  for (let i = 1; i < iter; i++) { u = hmac256(pw, u); for (let j = 0; j < 32; j++) out[j] ^= u[j]; }
+  return out;
+}
+function md5hex(str) {
+  const b = utf8(str), n = (((b.length + 8) >> 6) + 1) << 4, w = new Int32Array(n);
+  for (let i = 0; i < b.length; i++) w[i >> 2] |= b[i] << ((i % 4) * 8);
+  w[b.length >> 2] |= 0x80 << ((b.length % 4) * 8); w[n - 2] = b.length * 8;
+  const S = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21];
+  const K = Array.from({ length: 64 }, (_, i) => (Math.abs(Math.sin(i + 1)) * 4294967296) | 0);
+  let [a0, b0, c0, d0] = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476];
+  for (let o = 0; o < n; o += 16) {
+    let [a, bb, c, d] = [a0, b0, c0, d0];
+    for (let i = 0; i < 64; i++) {
+      const r = i >> 4; let f, g;
+      if (r === 0) { f = (bb & c) | (~bb & d); g = i; } else if (r === 1) { f = (d & bb) | (~d & c); g = (5 * i + 1) % 16; }
+      else if (r === 2) { f = bb ^ c ^ d; g = (3 * i + 5) % 16; } else { f = c ^ (bb | ~d); g = (7 * i) % 16; }
+      const t = d; d = c; c = bb;
+      const x = (a + f + K[i] + w[o + g]) | 0, s = S[r * 4 + (i % 4)];
+      bb = (bb + ((x << s) | (x >>> (32 - s)))) | 0; a = t;
+    }
+    a0 = (a0 + a) | 0; b0 = (b0 + bb) | 0; c0 = (c0 + c) | 0; d0 = (d0 + d) | 0;
+  }
+  return [a0, b0, c0, d0].map((x) => toHex([x & 255, (x >>> 8) & 255, (x >>> 16) & 255, (x >>> 24) & 255])).join("");
+}
+function sha256(bytes) {
   const len = bytes.length, total = ((len + 9 + 63) >> 6) << 6;
   const m = new Uint8Array(total); m.set(bytes); m[len] = 0x80;
   const dv = new DataView(m.buffer);
@@ -199,7 +237,9 @@ function sha256hex(str) {
     }
     [a, b, c, d, e, f, g, k].forEach((v, i) => { H[i] = (H[i] + v) | 0; });
   }
-  return H.map((x) => (x >>> 0).toString(16).padStart(8, "0")).join("");
+  const out = new Uint8Array(32), odv = new DataView(out.buffer);
+  H.forEach((x, i) => odv.setUint32(i * 4, x >>> 0));
+  return out;
 }
 
 /* ---------- Direct: the same router protocol as server.py, run in the browser on the router's own page ---------- */
@@ -1555,9 +1595,283 @@ DRIVERS["huawei-ont"] = (() => {
   };
 })();
 
+/* Huawei 4G/5G HiLink (B310, B311, B312, B315, B525, B535, B618, E5186, H112/H122 5G CPE): XML under /api/,
+ * a rotating __RequestVerificationToken, login either sha256 ("password_type 4") or SCRAM on newer firmware.
+ * Follows the open-source huawei-lte-api library; not tested on a real router yet. */
+const GB = (b) => (Number(b) / 1e9).toFixed(1);
+const bars = (n) => "▂▄▆█▉".slice(0, Math.max(0, Math.min(5, n))) + " " + n + "/5";
+DRIVERS["huawei-lte"] = (() => {
+  const XH = { "X-Requested-With": "XMLHttpRequest" };
+  let toks = [];
+  const esc = (s) => String(s).replace(/[<>&'"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" })[c]);
+  // XML -> plain object; repeated tags become arrays
+  function toObj(el) {
+    const kids = [...el.children];
+    if (!kids.length) return el.textContent;
+    const o = {};
+    for (const k of kids) {
+      const v = toObj(k);
+      if (k.nodeName in o) { if (!Array.isArray(o[k.nodeName])) o[k.nodeName] = [o[k.nodeName]]; o[k.nodeName].push(v); }
+      else o[k.nodeName] = v;
+    }
+    return o;
+  }
+  const list = (x) => (x === undefined || x === "" ? [] : Array.isArray(x) ? x : [x]);
+  const toXml = (o) => Object.entries(o).map(([k, v]) =>
+    Array.isArray(v) ? v.map((x) => `<${k}>${typeof x === "object" ? toXml(x) : esc(x)}</${k}>`).join("")
+      : `<${k}>${v && typeof v === "object" ? toXml(v) : esc(v)}</${k}>`).join("");
+  function parse(text) {
+    const d = new DOMParser().parseFromString(text, "text/xml");
+    const root = d.documentElement;
+    if (!root || root.nodeName === "parsererror" || d.getElementsByTagName("parsererror").length) return null;
+    return { name: root.nodeName, data: toObj(root) };
+  }
+  function keepTokens(headers) {
+    const all = ["__RequestVerificationTokenone", "__RequestVerificationTokentwo", "__RequestVerificationToken"]
+      .map((n) => headers.get(n)).filter(Boolean).join("#").split("#").filter(Boolean);
+    if (all.length) toks = all;
+  }
+  // like huawei-lte-api: the csrf_token metas of the home page, else /api/webserver/token, else SesTokInfo
+  async function token() {
+    if (toks.length > 1) return toks.shift();
+    if (toks.length) return toks[0];
+    const page = (await rq("GET", "/")).text;
+    const metas = [...page.matchAll(/name=["']csrf_token["']\s+content=["']([^"'\s]+)/gi)].map((m) => m[1]);
+    if (metas.length) { toks = metas; return token(); }
+    let r = parse((await rq("GET", "/api/webserver/token", undefined, XH)).text);
+    if (r && r.data.token) return r.data.token;
+    r = parse((await rq("GET", "/api/webserver/SesTokInfo", undefined, XH)).text);
+    if (r && r.data.TokInfo) return r.data.TokInfo;
+    throw new Error("مش لاقي مفتاح الأمان في صفحة الراوتر. اقفل التابة وافتح صفحة الراوتر من جديد وجرب تاني.");
+  }
+  const code = (r) => (r && r.name === "error" ? String(r.data.code || "") : "");
+  async function get(path) {
+    const r = await rq("GET", path, undefined, XH);
+    keepTokens(r.headers);
+    if (r.status === 404) return null;
+    const x = parse(r.text);
+    if (!x) return null;
+    if (code(x) === "100003" || code(x) === "125002") throw new DrvLost();
+    return x.name === "error" ? null : x.data;
+  }
+  async function post(path, body, retry = true) {
+    const r = await rq("POST", path, '<?xml version="1.0" encoding="UTF-8"?><request>' + toXml(body) + "</request>",
+      { ...XH, "Content-Type": "application/xml", __RequestVerificationToken: await token() });
+    keepTokens(r.headers);
+    const x = parse(r.text);
+    if (retry && /^12500[123]$/.test(code(x))) { toks = []; return post(path, body, false); }
+    return x || { name: "response", data: "OK" };
+  }
+  const LOGIN_ERR = {
+    108001: "اسم المستخدم أو كلمة السر غلط", 108002: "اسم المستخدم أو كلمة السر غلط", 108006: "اسم المستخدم أو كلمة السر غلط",
+    108003: "فيه حد تاني داخل على الراوتر دلوقتي. اعمل خروج من الجهاز التاني أو استنى 5 دقايق.",
+    108007: "دخلت باسورد غلط كذا مرة، والراوتر قافل الدخول شوية. استنى دقيقة وجرب تاني.",
+    108010: "دخلت باسورد غلط كذا مرة، والراوتر قافل الدخول شوية. استنى دقيقة وجرب تاني.",
+    115002: "الراوتر عايزك تغيّر الباسورد الأول. ادخل صفحة الراوتر الأصلية مرة وغيّره، وبعدين ارجع للوحة.",
+    100004: "الراوتر مشغول دلوقتي. استنى ثواني وجرب تاني.",
+  };
+  const fail = (r) => { const c = code(r); throw new Error(LOGIN_ERR[c] || "الراوتر رفض الدخول (كود " + c + ")"); };
+  // returns false when the firmware has no SCRAM (then the older sha256 login is used)
+  async function scram(u, pw) {
+    const first = toHex(crypto.getRandomValues(new Uint8Array(32)));
+    const ch = await post("/api/user/challenge_login", { username: u, firstnonce: first, mode: 1 });
+    if (/^10000[23]$/.test(code(ch)) || (!code(ch) && !(ch.data && ch.data.salt && ch.data.iterations && ch.data.servernonce))) return false;
+    if (code(ch)) fail(ch);
+    const { salt, iterations, servernonce } = ch.data;
+    const salted = pbkdf2sha256(utf8(pw), fromHex(salt), Number(iterations));
+    const clientKey = hmac256("Client Key", salted);
+    const storedKey = sha256(clientKey);
+    const sig = hmac256(first + "," + servernonce + "," + servernonce, storedKey);
+    const proof = clientKey.map((b, i) => b ^ sig[i]);
+    const r = await post("/api/user/authentication_login", { clientproof: toHex(proof), finalnonce: servernonce });
+    if (code(r)) fail(r);
+    return true;
+  }
+  return {
+    name: "Huawei هوائي 4G (B310 / B311 / B312 / B315 / B525 / B535)",
+    beta: true,
+    async login(u, pw) {
+      const st = (await get("/api/user/state-login")) || {};
+      if (String(st.State) === "0") return;                    // already logged in in this browser
+      const type = String(st.password_type || "4");
+      // newer firmware logs in with SCRAM; older answers "not supported" and takes the sha256 login below
+      if (type === "4" && (await scram(u, pw))) return;
+      const tok = await token();
+      const pass = type === "4" ? btoa(sha256hex(u + btoa(sha256hex(pw)) + tok)) : btoa(unescape(encodeURIComponent(pw)));
+      if (toks[0] !== tok) toks.unshift(tok);                  // the same token goes in the header
+      const r = await post("/api/user/login", { Username: u, Password: pass, password_type: type });
+      if (code(r)) fail(r);
+    },
+    async logout() { await post("/api/user/logout", { Logout: 1 }).catch(() => {}); toks = []; },
+    async check() {
+      try { const s = await get("/api/user/state-login"); return !!s && String(s.State) === "0"; } catch { return false; }
+    },
+    async status() {
+      const s = await get("/api/monitoring/status");
+      if (!s) return null;
+      const t = (await get("/api/monitoring/traffic-statistics").catch(() => null)) || {};
+      const plmn = (await get("/api/net/current-plmn").catch(() => null)) || {};
+      const month = (await get("/api/monitoring/month_statistics").catch(() => null)) || {};
+      const ex = Number(s.CurrentNetworkTypeEx) || 0, nt = Number(s.CurrentNetworkType) || 0;
+      const gen = [111, 112, 1011].includes(ex) || ex >= 1000 ? "5G"
+        : ex === 101 || nt === 19 ? "4G"
+        : (ex >= 41 && ex <= 46) || (ex >= 61 && ex <= 65) || (nt >= 4 && nt <= 12) || nt === 17 || nt === 18 ? "3G"
+        : ex || nt ? "2G" : "";
+      const sig = Number(s.SignalIcon || s.SignalIconNr || 0) | 0;
+      const used = Number(month.CurrentMonthDownload || 0) + Number(month.CurrentMonthUpload || 0);
+      const ip = s.WanIPAddress || ((await get("/api/device/information").catch(() => null)) || {}).WanIPAddress || "";
+      return {
+        online: String(s.ConnectionStatus) === "901",
+        ip,
+        down: (Number(t.CurrentDownloadRate) * 8) / 1000 || 0,
+        up: (Number(t.CurrentUploadRate) * 8) / 1000 || 0,
+        lines: [[gen, plmn.ShortName || plmn.FullName, sig ? "إشارة " + bars(sig) : ""].filter(Boolean).join(" · "),
+          used ? "استهلاك الشهر: " + GB(used) + " جيجا" : ""],
+      };
+    },
+    async devices() {
+      let hosts = list((((await get("/api/lan/HostInfo")) || {}).Hosts || {}).Host);
+      let viaWlan = false;
+      if (!hosts.length) { hosts = list((((await get("/api/wlan/host-list")) || {}).Hosts || {}).Host); viaWlan = true; }
+      return hosts.map((x) => {
+        const wifi = viaWlan || /wireless|wifi|wlan|ssid/i.test(String(x.InterfaceType || x.AssociatedSsid || ""));
+        const wired = /ethernet|lan/i.test(String(x.InterfaceType || ""));
+        return {
+          mac: normMac(x.MacAddress || ""), ip: String(x.IpAddress || "").split(";")[0], name: x.ActualName || x.HostName || "",
+          online: x.Active === undefined ? true : truthy(x.Active),
+          wifi: wifi ? true : wired ? false : undefined, conn: wifi ? "واي فاي" : wired ? "كابل" : "", blocked: false,
+        };
+      }).filter((d) => d.mac || d.ip);
+    },
+    async wifi() {
+      // the password lives in security-settings (main network) or multi-security-settings, depending on firmware
+      const sec = (await get("/api/wlan/security-settings").catch(() => null)) || {};
+      const msec = list((((await get("/api/wlan/multi-security-settings").catch(() => null)) || {}).Ssids || {}).Ssid);
+      const m = await get("/api/wlan/multi-basic-settings");
+      const ssids = list(m && m.Ssids && m.Ssids.Ssid);
+      if (ssids.length) return ssids.map((x, i) => ({
+        id: "m" + i, band: ssids.length > 1 ? "واي فاي " + (i + 1) : "واي فاي", ssid: x.WifiSsid || "",
+        enabled: truthy(x.WifiEnable),
+        password: x.WifiWpapsk || pick(msec[i] || {}, /wpapsk|wpakey/i) || (i === 0 ? sec.WifiWpapsk : "") || "",
+      })).filter((w) => w.ssid);
+      const b = await get("/api/wlan/basic-settings");
+      if (!b) return [];
+      return [{ id: "b", band: "واي فاي", ssid: b.WifiSsid || "", enabled: b.WifiEnable === undefined ? true : truthy(b.WifiEnable), password: sec.WifiWpapsk || "" }].filter((w) => w.ssid);
+    },
+    async reboot() {
+      const r = await post("/api/device/control", { Control: 1 });
+      if (code(r)) throw new Error("الراوتر رفض إعادة التشغيل (كود " + code(r) + ")");
+    },
+  };
+})();
+
+/* ZTE 4G (MF283, MF286, MF286R/D, MF971, MF920, MC801A): JSON from /goform/goform_get_cmd_process,
+ * actions to /goform/goform_set_cmd_process. Login is base64 on old firmware, sha256 with a salt (LD) on newer,
+ * and newer firmware wants an AD value on every action. Not tested on a real router yet. */
+DRIVERS["zte-4g"] = (() => {
+  const FORM = { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8", "X-Requested-With": "XMLHttpRequest" };
+  let ver = null, hashAD = md5hex, cfg = null;
+  // multi_data=1 always: without it some firmware answers loginfo "ok" for another browser's session
+  async function get(cmds) {
+    const r = await rq("GET", `/goform/goform_get_cmd_process?isTest=false&cmd=${cmds}&multi_data=1&_=${Date.now()}`, undefined, FORM);
+    try { return JSON.parse(r.text); } catch { return {}; }
+  }
+  // AD = hash(hash(wa_inner_version + cr_version) + RD); md5 on most models, SHA-256 on MC888/MC889
+  async function ad() {
+    if (ver === null) {
+      const v = await get("wa_inner_version,cr_version");
+      if (/MC88[89]/.test(v.wa_inner_version || "")) hashAD = (s) => sha256hex(s).toUpperCase();
+      ver = v.wa_inner_version ? hashAD(v.wa_inner_version + (v.cr_version || "")) : "";
+    }
+    if (!ver) return "";
+    return hashAD(ver + ((await get("RD")).RD || ""));
+  }
+  async function set(goformId, params = {}) {
+    const a = goformId === "LOGIN" ? "" : await ad();
+    const body = new URLSearchParams({ isTest: "false", goformId, ...params, ...(a ? { AD: a } : {}) });
+    const r = await rq("POST", "/goform/goform_set_cmd_process", body.toString(), FORM);
+    try { return JSON.parse(r.text); } catch { return {}; }
+  }
+  const okRes = (j) => /^(0|success)$/i.test(String(j.result));
+  async function need() { if (!/^ok$/i.test(String((await get("loginfo")).loginfo))) throw new DrvLost(); }
+  // the firmware's own config says how it wants the password (WEB_ATTR_IF_SUPPORT_SHA256: "2", "1" or none)
+  async function shaMode() {
+    if (cfg === null) {
+      cfg = "";
+      for (const p of ["/js/config/config.js", "/js/config.js"]) {
+        const r = await rq("GET", p).catch(() => null);
+        const m = r && r.status === 200 && r.text.match(/WEB_ATTR_IF_SUPPORT_SHA256\s*:\s*["']?(\d)/);
+        if (m) { cfg = m[1]; break; }
+      }
+    }
+    return cfg;
+  }
+  const H = (s) => sha256hex(s).toUpperCase();
+  const b64 = (s) => btoa(unescape(encodeURIComponent(s)));
+  return {
+    name: "ZTE هوائي 4G (MF283 / MF286 / MF971)",
+    beta: true,
+    async login(u, pw) {
+      const mode = await shaMode();
+      const ld = String((await get("LD")).LD || "");
+      // "2" (or a salt with no config found): SHA256(SHA256(pw) + LD), "1": SHA256(base64(pw)), old firmware: base64(pw)
+      const pass = mode === "2" || (!mode && ld) ? H(H(pw) + ld.toUpperCase()) : mode === "1" ? H(b64(pw)) : b64(pw);
+      const j = await set("LOGIN", { password: pass });
+      if (/^(0|4)$/.test(String(j.result))) return;
+      if (String(j.result) === "3") throw new Error("كلمة السر غلط");
+      if (String(j.result) === "2") throw new Error("فيه حد تاني داخل على الراوتر دلوقتي. اعمل خروج من الجهاز التاني أو استنى 5 دقايق.");
+      if (String(j.result) === "1") throw new Error("الراوتر رفض الدخول دلوقتي (ممكن يكون قافل بسبب محاولات غلط). استنى دقيقة وجرب تاني.");
+      throw new Error("الراوتر رفض الدخول (كود " + (j.result === undefined ? "?" : j.result) + ")");
+    },
+    async logout() { await set("LOGOUT").catch(() => {}); },
+    async check() { try { await need(); return true; } catch { return false; } },
+    async status() {
+      await need();
+      const s = await get("ppp_status,network_type,signalbar,network_provider,wan_ipaddr,ipv6_wan_ipaddr,realtime_rx_thrpt,realtime_tx_thrpt,monthly_rx_bytes,monthly_tx_bytes,opms_wan_auto_mode,dhcp_wan_status");
+      const dhcp = /AUTO_DHCP/i.test(String(s.opms_wan_auto_mode || ""));
+      const nt = String(s.network_type || "");
+      const gen = /5G|NR/i.test(nt) ? "5G" : /LTE|4G/i.test(nt) ? "4G" : /UMTS|HSPA|WCDMA|3G|HSDPA|HSUPA/i.test(nt) ? "3G" : nt && !/no.?service|limited/i.test(nt) ? "2G" : "";
+      const sig = Number(s.signalbar) || 0;
+      const used = Number(s.monthly_rx_bytes || 0) + Number(s.monthly_tx_bytes || 0);
+      return {
+        online: dhcp ? String(s.dhcp_wan_status) === "1" : /connected/i.test(String(s.ppp_status)) && !/disconnect/i.test(String(s.ppp_status)),
+        ip: s.wan_ipaddr || "",
+        down: (Number(s.realtime_rx_thrpt) * 8) / 1000 || 0,
+        up: (Number(s.realtime_tx_thrpt) * 8) / 1000 || 0,
+        lines: [[gen, s.network_provider, sig ? "إشارة " + bars(sig) : ""].filter(Boolean).join(" · "),
+          used ? "استهلاك الشهر: " + GB(used) + " جيجا" : ""],
+      };
+    },
+    async devices() {
+      await need();
+      const w = (await get("station_list")).station_list || [];
+      const l = (await get("lan_station_list")).lan_station_list || [];
+      const row = (x, wifi) => ({ mac: normMac(x.mac_addr || x.mac || ""), ip: x.ip_addr || x.ip || "", name: x.hostname || x.host_name || "",
+        online: true, wifi, conn: wifi ? "واي فاي" : "كابل", blocked: false });
+      return [...w.map((x) => row(x, true)), ...l.map((x) => row(x, false))].filter((d) => d.mac || d.ip);
+    },
+    async wifi() {
+      await need();
+      const s = await get("SSID1,WPAPSK1,WPAPSK1_encode,wifi_onoff_state,RadioOff,m_SSID,m_WPAPSK1,m_WPAPSK1_encode,m_ssid_enable,wifi_chip1_ssid1_ssid,wifi_chip2_ssid1_ssid");
+      const pw = (enc, plain) => { if (plain) return plain; try { return enc ? decodeURIComponent(escape(atob(enc))) : ""; } catch { return ""; } };
+      const flag = s.wifi_onoff_state !== undefined && s.wifi_onoff_state !== "" ? s.wifi_onoff_state : s.RadioOff;
+      const on = flag === undefined || flag === "" ? true : truthy(flag);
+      const out = [{ id: "1", band: s.wifi_chip2_ssid1_ssid ? "واي فاي 2.4" : "واي فاي", ssid: s.SSID1 || s.wifi_chip1_ssid1_ssid || "", enabled: on, password: pw(s.WPAPSK1_encode, s.WPAPSK1) }];
+      if (s.wifi_chip2_ssid1_ssid && s.wifi_chip2_ssid1_ssid !== out[0].ssid) out.push({ id: "5", band: "واي فاي 5G", ssid: s.wifi_chip2_ssid1_ssid, enabled: on, password: "" });
+      if (s.m_SSID && truthy(s.m_ssid_enable)) out.push({ id: "2", band: "شبكة الضيوف", ssid: s.m_SSID, enabled: on, password: pw(s.m_WPAPSK1_encode, s.m_WPAPSK1) });
+      return out.filter((x) => x.ssid);
+    },
+    async reboot() {
+      const j = await set("REBOOT_DEVICE");
+      if (j.result !== undefined && !okRes(j)) throw new Error("الراوتر رفض إعادة التشغيل");
+    },
+  };
+})();
+
 /* ================= simple views (routers other than the new ZTE) =================
  * Built only on the driver interface:
- *   name, login(u,pw), logout(), check(), status() -> {online, ip, down, up}  (kbit/s, any may be missing)
+ *   name, login(u,pw), logout(), check(), status() -> {online, ip, down, up, lines}  (kbit/s, any may be missing;
+ *   lines: extra short texts for the internet card, e.g. 4G signal and this month's usage)
  *   devices() -> [{mac, ip, name, online, wifi, conn, blocked}]
  *   wifi() -> [{id, band, ssid, enabled, password}]      setWifi(id, {ssid, password, enabled})
  *   reboot()      optional: block(dev), unblock(dev) */
@@ -1596,7 +1910,8 @@ SIMPLE.home = async (main) => {
           : h("span", { class: "value", style: "font-size:18px" }, "—"),
         st ? null : h("span", { class: "sub" }, "حالة الخط من صفحة الراوتر الأصلية"),
         st && (st.down || st.up) ? h("span", { class: "sub" }, `تحميل ${kb2mb(st.down)} / رفع ${kb2mb(st.up)} ميجا`) : null,
-        st && st.ip ? h("span", { class: "sub" }, "IP خارجي: ", h("span", { class: "mono" }, st.ip)) : null),
+        st && st.ip ? h("span", { class: "sub" }, "IP خارجي: ", h("span", { class: "mono" }, st.ip)) : null,
+        ...(st && st.lines ? st.lines.filter(Boolean).map((l) => h("span", { class: "sub" }, l)) : [])),
       statCard("c2", ICONS.devices, h("span", { class: "label" }, "أجهزة متصلة دلوقتي"),
         countUp(h("span", { class: "value" }, online.length)),
         h("span", { class: "sub" }, `${online.filter((d) => d.wifi).length} واي فاي · ${online.filter((d) => d.wifi === false).length} كابل`)),
