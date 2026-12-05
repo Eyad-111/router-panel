@@ -93,7 +93,7 @@
       .replace(/<link[^>]+fonts\.(googleapis|gstatic)\.com[^>]*>\s*/g, function () { return ""; })   // would be blocked anyway
       .replace(/<link rel="stylesheet" href="style\.css">/, function () { return "<style>" + F["style.css"].replace(/<\/(style)/gi, "<\\/$1") + "</style>"; })
       .replace('<script src="app.js"></script>', function () {
-        return '<script>window.RP_DIRECT=true;window.RP_FAMILY="' + FAMILY + '";window.RP_INLINE=true;<\/script>' +
+        return '<script>window.RP_DIRECT=true;window.RP_FAMILY="' + FAMILY + '";window.RP_INLINE=true;window.RP_BASE=' + JSON.stringify(BASE).replace(/</g, "\\u003c") + ';<\/script>' +
           "<script>" + code(F["en.js"]) + "<\/script><script>" + code(F["app.js"]) + "<\/script>";
       });
   }

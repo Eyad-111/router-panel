@@ -2305,6 +2305,11 @@ function liveCard() {
   const cv = h("canvas", { class: "spark" });
   const label = h("div", { class: "sub live-label" }, "بيقيس…");
   const useRate = !!(DRV && DRV.rate);
+  // the ping needs an outside connection, which some routers' pages block (inline mode)
+  if (window.RP_INLINE && !useRate) return h("div", { class: "card live-card" },
+    h("h3", null, ic("activity"), "جودة النت دلوقتي"),
+    h("p", { class: "muted", style: "margin:0" }, "صفحة الراوتر ده بتمنع اللوحة تكلم النت من جواها، فالرسم ده مش متاح هنا. اختبار السرعة شغال عادي من شباك صغير."),
+    h("div", { class: "form-actions", style: "margin-top:12px" }, h("a", { class: "btn small", href: "#speed" }, [ic("activity"), "اختبار السرعة"])));
   const a = [], b = [];
   let running = false, timer = null, warmed = false;
   const card = h("div", { class: "card live-card" },
@@ -2402,6 +2407,50 @@ async function stUp(sec, onTick) {
   return out;
 }
 
+// ui: { phase(text), ping(ms, jitter), tick(kind, mbps), down(mbps), up(mbps) }
+async function speedHere(ui) {
+  ui.phase("بيقيس البينج…");
+  await pingOnce().catch(() => {});                          // first one opens the connection
+  const ps = [];
+  for (let i = 0; i < 8; i++) ps.push(await pingOnce());
+  ps.sort((x, y) => x - y);
+  const p = ps[Math.floor(ps.length / 2)];
+  const jit = Math.round(ps.slice(1).reduce((s, v, i) => s + Math.abs(v - ps[i]), 0) / (ps.length - 1));
+  ui.ping(p, jit);
+  ui.phase("بيقيس سرعة التحميل…");
+  const d = await stDown(8, (v) => ui.tick("down", v));
+  ui.down(d);
+  ui.phase("بيقيس سرعة الرفع…");
+  const u = await stUp(6, (v) => ui.tick("up", v));
+  ui.up(u);
+  return { d, u, p };
+}
+/* Routers whose page blocks outside connections (the panel then runs inline, see inject.js): the test runs in a small
+ * window from the panel's own site (speed.html) and sends its progress here. Must be called from a click. */
+function speedInWindow(ui) {
+  return new Promise((ok, bad) => {
+    const base = window.RP_BASE || "https://su2sxw2.github.io/router-panel/web/";
+    const origin = new URL(base).origin;
+    const w = window.open(base + "speed.html", "rpSpeed", "width=440,height=300");
+    if (!w) return bad(new Error("المتصفح منع شباك الاختبار. اسمح بالـ popups للصفحة دي (من الأيقونة اللي في آخر خانة العنوان) وجرب تاني."));
+    let watch = null;
+    const end = () => { removeEventListener("message", onMsg); clearInterval(watch); };
+    const onMsg = (e) => {
+      if (e.origin !== origin || !e.data || !e.data.rpSpeed) return;
+      const m = e.data.rpSpeed;
+      if (m.phase) ui.phase(m.phase);
+      if (m.ping != null) ui.ping(m.ping, m.jitter);
+      if (m.tick != null) ui.tick(m.kind, m.tick);
+      if (m.down != null) ui.down(m.down);
+      if (m.up != null) ui.up(m.up);
+      if (m.error) { end(); bad(new Error(m.error)); }
+      if (m.done) { end(); ok(m.done); }
+    };
+    addEventListener("message", onMsg);
+    watch = setInterval(() => { if (w.closed) { end(); bad(new Error("شباك الاختبار اتقفل قبل ما الاختبار يخلص. جرب تاني وسيبه مفتوح.")); } }, 700);
+  });
+}
+
 TOOLS.speed = async (main) => {
   const big = h("div", { class: "st-num" }, "—");
   const phase = h("div", { class: "st-phase" }, "دوس ابدأ عشان تقيس سرعة النت على الجهاز ده");
@@ -2415,21 +2464,17 @@ TOOLS.speed = async (main) => {
     if (DRV && DRV.usage && !(await confirmBox({ title: "اختبار السرعة بيصرف من الباقة", text: "الاختبار بيحمّل ويرفع بيانات عشان يقيس السرعة، وده ممكن يصرف من 50 لـ 300 ميجا من باقة الراوتر الهوائي.", ok: "ابدأ" }))) return;
     start.disabled = true; trace.length = 0;
     [pv, jv, dv, uv].forEach((x) => (x.textContent = "—"));
+    const ui = {
+      phase: (t) => { phase.textContent = t; },
+      ping: (p, jit) => { pv.textContent = p + " ms"; jv.textContent = jit + " ms"; },
+      tick: (kind, v) => { big.textContent = fmtMb(v); trace.push(v); if (trace.length > 60) trace.shift(); drawSpark(cv, [trace], [kind === "up" ? "--chart-2" : "--primary"]); },
+      down: (d) => { dv.textContent = fmtMb(d) + " Mbps"; trace.length = 0; },
+      up: (u) => { uv.textContent = fmtMb(u) + " Mbps"; },
+    };
     try {
-      phase.textContent = "بيقيس البينج…"; big.textContent = "…";
-      await pingOnce().catch(() => {});                          // first one opens the connection
-      const ps = [];
-      for (let i = 0; i < 8; i++) ps.push(await pingOnce());
-      ps.sort((x, y) => x - y);
-      const p = ps[Math.floor(ps.length / 2)];
-      const jit = Math.round(ps.slice(1).reduce((s, v, i) => s + Math.abs(v - ps[i]), 0) / (ps.length - 1));
-      pv.textContent = p + " ms"; jv.textContent = jit + " ms";
-      phase.textContent = "بيقيس سرعة التحميل…";
-      const d = await stDown(8, (v) => { big.textContent = fmtMb(v); trace.push(v); if (trace.length > 60) trace.shift(); drawSpark(cv, [trace], ["--primary"]); });
-      dv.textContent = fmtMb(d) + " Mbps";
-      phase.textContent = "بيقيس سرعة الرفع…"; trace.length = 0;
-      const u = await stUp(6, (v) => { big.textContent = fmtMb(v); trace.push(v); if (trace.length > 60) trace.shift(); drawSpark(cv, [trace], ["--chart-2"]); });
-      uv.textContent = fmtMb(u) + " Mbps";
+      big.textContent = "…";
+      if (window.RP_INLINE) phase.textContent = "بيفتح شباك الاختبار…";
+      const { d, u, p } = window.RP_INLINE ? await speedInWindow(ui) : await speedHere(ui);
       big.textContent = fmtMb(d);
       phase.textContent = d >= 25 ? "النت سريع: يكفي فيديو 4K وألعاب أونلاين" : d >= 8 ? "النت كويس: يكفي فيديو HD ومكالمات فيديو" : d >= 3 ? "النت مقبول، الفيديو هيشتغل بجودة متوسطة" : "النت بطيء. جرب تقرّب من الراوتر أو تعمل ريستارت";
       const rec = { d, u, p, t: Date.now() };
@@ -2442,6 +2487,8 @@ TOOLS.speed = async (main) => {
     h("div", { class: "card st-card" },
       h("div", { class: "st-gauge" }, big, h("div", { class: "st-unit" }, "ميجابت في الثانية")), phase, cv,
       h("div", { class: "st-grid" }, pc, jc, dc, uc), start, lastBox),
+    window.RP_INLINE ? h("div", { class: "note info", style: "margin-top:16px" },
+      "صفحة الراوتر ده بتمنع الاتصال بسيرفر الاختبار، فالاختبار هيشتغل في شباك صغير يفتح لوحده لما تدوس ابدأ. سيبه مفتوح لحد ما يخلص.") : "",
     h("div", { class: "note info", style: "margin-top:16px" },
       "النتيجة دي سرعة الجهاز اللي انت عليه، وبتتأثر بالواي فاي. لو عايز تعرف سرعة الخط نفسه، جرب من جهاز قريب من الراوتر أو متوصل بكابل. الاختبار بيستخدم سيرفرات Cloudflare."));
 };

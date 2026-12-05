@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>اختبار السرعة · لوحة الراوتر</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { display: grid; place-items: center; background: #0c0e13; color: #e3e5eb; font: 600 16px system-ui, Tahoma, sans-serif; text-align: center; line-height: 1.8; padding: 0 18px; }
+  #n { font-size: 44px; font-weight: 800; color: #34d399; }
+  .bad { color: #f2a7ad; }
+  small { display: block; color: #8d8d97; font-weight: 500; font-size: 13px; }
+</style>
+</head>
+<body>
+<div><div id="n">—</div><div id="m">📶 بيبدأ اختبار السرعة…</div><small>سيب الشباك ده مفتوح لحد ما الاختبار يخلص، النتيجة هتظهر في اللوحة.</small></div>
+<script>
+/* Speed test window for routers whose page blocks outside connections (CSP connect-src 'self'): the panel opens
+ * this page, it runs the test from here and sends the progress back to the panel. The measuring code is the same
+ * as the panel's own (app.js: pingOnce, stDown, stUp); keep the two in step. Only numbers go back, nothing private. */
+(function () {
+  var SPEED = "https://speed.cloudflare.com";
+  var n = document.getElementById("n"), m = document.getElementById("m");
+  var fmt = function (v) { return v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2); };
+  function send(o) { if (window.opener) window.opener.postMessage({ rpSpeed: o }, "*"); }
+  function fail(t) { m.textContent = t; m.className = "bad"; send({ error: t }); }
+  if (!window.opener) { m.textContent = "الشباك ده بيتفتح من صفحة اختبار السرعة في اللوحة."; return; }
+  var sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+  var NET = "مقدرتش أوصل لسيرفر الاختبار. اتأكد إن النت شغال وجرب تاني.";
+
+  async function pingOnce() {
+    var t0 = performance.now();
+    await fetch(SPEED + "/__down?bytes=0&r=" + Math.random(), { mode: "no-cors", cache: "no-store" });
+    return Math.round(performance.now() - t0);
+  }
+  async function stDown(sec, onTick) {
+    var ctl = new AbortController(), bytes = 0, stop = false, base = 0, tBase = 0, t0 = performance.now();
+    async function worker() {
+      while (!stop) {
+        var r = await fetch(SPEED + "/__down?bytes=25000000&r=" + Math.random(), { cache: "no-store", signal: ctl.signal });
+        var rd = r.body.getReader();
+        for (;;) { var x = await rd.read(); if (x.done || stop) break; bytes += x.value.length; }
+      }
+    }
+    var ws = [0, 1, 2, 3].map(function () { return worker().catch(function (e) { if (!stop) throw e; }); });
+    var rate = function () { return ((bytes - base) * 8) / ((performance.now() - tBase) / 1000) / 1e6; };
+    var tk = setInterval(function () {
+      if (!tBase && performance.now() - t0 > 1000) { base = bytes; tBase = performance.now(); }
+      else if (tBase) onTick(rate());
+    }, 250);
+    var failP = Promise.race(ws.map(function (p) { return p.then(function () { return new Promise(function () {}); }); }));
+    var failed = false;
+    await Promise.race([sleep(sec * 1000), failP]).catch(function () { failed = true; });
+    clearInterval(tk);
+    var out = tBase ? rate() : 0;
+    stop = true; ctl.abort();
+    if (failed || !bytes) throw new Error(NET);
+    return out;
+  }
+  async function stUp(sec, onTick) {
+    var chunk = new Uint8Array(2 * 1024 * 1024);
+    crypto.getRandomValues(chunk.subarray(0, 65536));
+    var done = 0, stop = false, base = 0, tBase = 0, errs = 0, live = new Set(), t0 = performance.now();
+    var sent = function () { var s = done; live.forEach(function (r) { s += r.sent; }); return s; };
+    function worker() {
+      if (stop) return;
+      var x = new XMLHttpRequest(), rec = { x: x, sent: 0 };
+      live.add(rec);
+      x.upload.onprogress = function (e) { rec.sent = e.loaded; };
+      x.onloadend = function () {
+        live.delete(rec);
+        if (stop) return;
+        if (x.status) { done += chunk.length; worker(); }
+        else if (++errs < 10) setTimeout(worker, 400);
+      };
+      x.open("POST", SPEED + "/__up?r=" + Math.random());
+      x.send(chunk);
+    }
+    [0, 1, 2].forEach(worker);
+    var rate = function () { return ((sent() - base) * 8) / ((performance.now() - tBase) / 1000) / 1e6; };
+    var tk = setInterval(function () {
+      if (!tBase && performance.now() - t0 > 1000) { base = sent(); tBase = performance.now(); }
+      else if (tBase) onTick(rate());
+    }, 300);
+    await sleep(sec * 1000);
+    clearInterval(tk);
+    var out = tBase ? rate() : 0, any = sent();
+    stop = true;
+    live.forEach(function (r) { r.x.abort(); });
+    if (!any) throw new Error(NET);
+    return out;
+  }
+  function phase(t) { m.textContent = t; send({ phase: t }); }
+  function tick(kind) { return function (v) { n.textContent = fmt(v); send({ tick: v, kind: kind }); }; }
+
+  (async function () {
+    try {
+      phase("بيقيس البينج…");
+      await pingOnce().catch(function () {});
+      var ps = [];
+      for (var i = 0; i < 8; i++) ps.push(await pingOnce());
+      ps.sort(function (x, y) { return x - y; });
+      var p = ps[Math.floor(ps.length / 2)];
+      var jit = Math.round(ps.slice(1).reduce(function (s, v, i) { return s + Math.abs(v - ps[i]); }, 0) / (ps.length - 1));
+      send({ ping: p, jitter: jit });
+      phase("بيقيس سرعة التحميل…");
+      var d = await stDown(8, tick("down"));
+      send({ down: d });
+      phase("بيقيس سرعة الرفع…");
+      var u = await stUp(6, tick("up"));
+      send({ up: u });
+      n.textContent = fmt(d);
+      m.textContent = "✓ خلص. النتيجة في اللوحة.";
+      send({ done: { d: d, u: u, p: p } });
+      setTimeout(function () { window.close(); }, 1200);
+    } catch (e) {
+      fail((e && e.message) || NET);
+    }
+  })();
+})();
+</script>
+</body>
+</html>

@@ -671,5 +671,10 @@ window.RP_EN = {
   "الباسورد المحفوظ اتمسح": "Saved password removed",
   "الباسورد بيروح للراوتر بس، ومش بيتحفظ إلا لو اخترت «افتكرني»": "Your password goes to the router only, and is saved only if you choose \"Remember me\"",
   "افتكرني على الجهاز ده": "Remember me on this device",
-  "اللوحة هتدخل لوحدها المرات الجاية. الباسورد بيتحفظ في المتصفح ده بس، فمتعلّمش عليها على جهاز حد تاني.": "The panel will log in by itself next time. The password is saved in this browser only, so don't tick this on someone else's device."
+  "اللوحة هتدخل لوحدها المرات الجاية. الباسورد بيتحفظ في المتصفح ده بس، فمتعلّمش عليها على جهاز حد تاني.": "The panel will log in by itself next time. The password is saved in this browser only, so don't tick this on someone else's device.",
+  "صفحة الراوتر ده بتمنع اللوحة تكلم النت من جواها، فالرسم ده مش متاح هنا. اختبار السرعة شغال عادي من شباك صغير.": "This router's page doesn't let the panel reach the internet from inside it, so this graph isn't available here. The speed test still works from a small window.",
+  "المتصفح منع شباك الاختبار. اسمح بالـ popups للصفحة دي (من الأيقونة اللي في آخر خانة العنوان) وجرب تاني.": "The browser blocked the test window. Allow pop-ups for this page (from the icon at the end of the address bar) and try again.",
+  "شباك الاختبار اتقفل قبل ما الاختبار يخلص. جرب تاني وسيبه مفتوح.": "The test window was closed before the test finished. Try again and leave it open.",
+  "بيفتح شباك الاختبار…": "Opening the test window…",
+  "صفحة الراوتر ده بتمنع الاتصال بسيرفر الاختبار، فالاختبار هيشتغل في شباك صغير يفتح لوحده لما تدوس ابدأ. سيبه مفتوح لحد ما يخلص.": "This router's page blocks the connection to the test server, so the test runs in a small window that opens by itself when you press Start. Leave it open until it finishes."
 };
