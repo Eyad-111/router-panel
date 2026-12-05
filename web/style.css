@@ -489,6 +489,17 @@ html[dir="ltr"] .speed-val { justify-content: flex-start; }
   .device .acts { grid-column: 1 / -1; justify-content: flex-start; }
 }
 
+/* ---------- device caps ---------- */
+.cap-main { display: grid; gap: 4px; min-width: 0; }
+.cap-main .plan-bar { height: 4px; max-width: 320px; margin-top: 2px; }
+.cap-row .acts { align-items: center; }
+input.cap-in { width: 84px; padding: 6px 10px; height: 32px; font-variant-numeric: tabular-nums; }
+.cap-day { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; }
+.diag { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px; }
+.diag summary { cursor: pointer; color: var(--muted); font-size: 13px; width: fit-content; }
+.diag summary:hover { color: var(--text); }
+.diag-keys { white-space: pre-wrap; word-break: break-word; font-size: 12px; background: var(--input); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 10px 12px; margin: 8px 0; color: var(--muted); }
+
 /* ---------- tables ---------- */
 .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; }
 table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }

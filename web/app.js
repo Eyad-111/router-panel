@@ -103,7 +103,25 @@ const ICON_PATHS = {
   back: '<path d="M5 12h14M12 5l7 7-7 7"/>',
   check: '<circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/>',
   chart: '<path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/>',
+  pie: '<path d="M21 12c.55 0 1-.45.95-1A10 10 0 0 0 13 2.05c-.55-.05-1 .4-1 .95v8a1 1 0 0 0 1 1z"/><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/>',
+  external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
 };
+/* How much a device has used, if the router says so. Home routers rarely do; when one does, the counter sits in
+ * the device's row under a name like BytesSent / RxBytes / TotalTraffic. Returns bytes, or null when there is none. */
+function devBytes(r) {
+  if (!r || typeof r !== "object") return null;
+  let tot = null, rx = null, tx = null;
+  for (const [k, v] of Object.entries(r)) {
+    if (!/byte|octet|traffic|flow/i.test(k) || /rate|thrpt|speed|limit|max|time|switch|enable|unit/i.test(k)) continue;
+    if (v === "" || v === null || typeof v === "object") continue;
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < 0) continue;
+    if (/total|sum|all/i.test(k)) tot = n;
+    else if (/rx|recv|receiv|down|in(?![a-z])|^in/i.test(k)) rx = (rx || 0) + n;
+    else if (/tx|sent|send|up|out/i.test(k)) tx = (tx || 0) + n;
+  }
+  return tot !== null ? tot : rx !== null || tx !== null ? (rx || 0) + (tx || 0) : null;
+}
 const svgOf = (name) => `<svg viewBox="0 0 24 24">${ICON_PATHS[name] || ""}</svg>`;
 const ICONS = new Proxy({}, { get: (_, k) => svgOf(k) });
 const ic = (name, cls = "") => h("span", { class: "ic " + cls, "aria-hidden": "true", html: svgOf(name) });
@@ -744,6 +762,8 @@ async function loadNet() {
     const dv = get(r.MACAddress); if (!dv) continue;
     dv.online = true; dv.ip = r.IPAddress || dv.ip; dv.host = r.HostName || dv.host; dv.conn = connName(r.AliasName);
     dv.wifi = /^SSID/.test(r.AliasName || "");
+    const b = devBytes(r); if (b !== null) dv.bytes = (dv.bytes || 0) + b;
+    dv.keys = Object.keys(r);
   }
   for (const r of objs(b, "Localnet_LanMgrIpv4_DHCPHostInfo")) {
     const dv = get(r.MACAddr); if (!dv) continue;
@@ -851,7 +871,10 @@ VIEWS.home = async (main) => {
           h("a", { class: "btn", href: "#speed" }, [ic("gauge"), "اختبر سرعة النت"]),
           h("button", { class: "btn danger-ghost", onclick: (e) => doReboot(e.currentTarget) }, [ic("power"), "إعادة تشغيل الراوتر"])))
     ),
-    h("div", { style: "margin-top:16px" }, liveCard())
+    (() => {
+      const land = landCard(true);
+      return h("div", { class: "grid " + (land ? "cols-2" : ""), style: "margin-top:16px" }, liveCard(), land);
+    })()
   );
 };
 
@@ -1620,7 +1643,7 @@ DRIVERS["huawei-hg"] = (() => {
           online: x.Active === undefined ? true : truthy(x.Active),
           wifi: /ssid|wlan|wifi/i.test(l2) ? true : /lan|eth/i.test(l2) ? false : undefined,
           conn: /ssid|wlan|wifi/i.test(l2) ? "واي فاي" : /lan|eth/i.test(l2) ? "كابل" : "",
-          blocked: false,
+          blocked: false, bytes: devBytes(x), keys: Object.keys(x),
         };
       }).filter((d) => d.mac || d.ip);
     },
@@ -1840,6 +1863,7 @@ DRIVERS["huawei-lte"] = (() => {
           mac: normMac(x.MacAddress || ""), ip: String(x.IpAddress || "").split(";")[0], name: x.ActualName || x.HostName || "",
           online: x.Active === undefined ? true : truthy(x.Active),
           wifi: wifi ? true : wired ? false : undefined, conn: wifi ? "واي فاي" : wired ? "كابل" : "", blocked: false,
+          bytes: devBytes(x), keys: Object.keys(x),
         };
       }).filter((d) => d.mac || d.ip);
     },
@@ -1979,7 +2003,7 @@ DRIVERS["zte-4g"] = (() => {
       const w = (await get("station_list")).station_list || [];
       const l = (await get("lan_station_list")).lan_station_list || [];
       const row = (x, wifi) => ({ mac: normMac(x.mac_addr || x.mac || ""), ip: x.ip_addr || x.ip || "", name: x.hostname || x.host_name || "",
-        online: true, wifi, conn: wifi ? "واي فاي" : "كابل", blocked: false });
+        online: true, wifi, conn: wifi ? "واي فاي" : "كابل", blocked: false, bytes: devBytes(x), keys: Object.keys(x) });
       return [...w.map((x) => row(x, true)), ...l.map((x) => row(x, false))].filter((d) => d.mac || d.ip);
     },
     async wifi() {
@@ -2087,15 +2111,16 @@ SIMPLE.home = async (main) => {
         h("div", { class: "quick-links" },
           h("a", { class: "btn", href: "#devices" }, [ic("devices"), "الأجهزة المتصلة"]),
           DRV.wifi ? h("a", { class: "btn", href: "#wifi" }, DRV.setWifi ? [ic("key"), "غيّر باسورد الواي فاي"] : [ic("key"), "اعرف باسورد الواي فاي"]) : null,
-          usage || DRV.sms ? h("a", { class: "btn", href: "#plan" }, [ic("package"), "الباقة والرسايل"]) : null,
+          usage || DRV.sms ? h("a", { class: "btn", href: "#plan" }, [ic("package"), "الباقة والرسايل"]) : h("a", { class: "btn", href: "#plan" }, [ic("package"), "الباقة"]),
           h("a", { class: "btn", href: "#speed" }, [ic("gauge"), "اختبر سرعة النت"]),
           DRV.reboot ? h("button", { class: "btn danger-ghost", onclick: (e) => simpleReboot(e.currentTarget) }, [ic("power"), "إعادة تشغيل الراوتر"]) : null,
           h("button", { class: "btn", onclick: leaveToRouter }, [ic("undo"), "صفحة الراوتر الأصلية"])))),
-    h("div", { class: "grid " + (usage ? "cols-2" : ""), style: "margin-top:16px" },
-      liveCard(),
-      usage ? (planCard(usage, plan, true) || h("div", { class: "card" }, h("h3", null, [ic("package"), "الباقة"]),
+    (() => {
+      const side = usage ? (planCard(usage, plan, true) || h("div", { class: "card" }, h("h3", null, [ic("package"), "الباقة"]),
         h("p", { class: "muted" }, "اتصرف الشهر ده: ", h("b", null, (usage.used / 1073741824).toFixed(1) + " جيجا")),
-        h("a", { class: "btn primary", href: "#plan" }, "اكتب حجم باقتك عشان تعرف فاضل كام"))) : null)
+        h("a", { class: "btn primary", href: "#plan" }, "اكتب حجم باقتك عشان تعرف فاضل كام"))) : landCard(true);
+      return h("div", { class: "grid " + (side ? "cols-2" : ""), style: "margin-top:16px" }, liveCard(), side);
+    })()
   );
   if (usage) planAlert(usage);
 };
@@ -2417,8 +2442,9 @@ function strengthMeter(inp, canGen) {
 }
 
 /* ---------- 4G data plan, balance code and SMS ---------- */
-function planCycle(day) {
-  const now = new Date(), d = Math.max(1, Math.min(31, day | 0 || 1));
+// at: the moment the numbers are from (default now); a landline reading is from when the user typed it
+function planCycle(day, when) {
+  const now = when ? new Date(when) : new Date(), d = Math.max(1, Math.min(31, day | 0 || 1));
   const at = (y, m) => new Date(y, m, Math.min(d, new Date(y, m + 1, 0).getDate()));
   let start = at(now.getFullYear(), now.getMonth());
   if (start > now) start = at(now.getFullYear(), now.getMonth() - 1);
@@ -2432,9 +2458,9 @@ function myPlan(u) {
   if (p && p.gb) return p;
   return u && u.limitGB ? { gb: Math.round(u.limitGB), day: u.startDay || 1, fromRouter: true } : null;
 }
-function planSummary(u, plan) {
+function planSummary(u, plan, at) {
   if (!u || !plan || !plan.gb) return null;
-  const usedGB = u.used / 1073741824, c = planCycle(plan.day);
+  const usedGB = u.used / 1073741824, c = planCycle(plan.day, at);
   const pct = Math.min(100, (usedGB / plan.gb) * 100), leftGB = Math.max(0, plan.gb - usedGB);
   const perDay = usedGB / c.elapsed, proj = perDay * c.total;
   return { usedGB, pct, leftGB, perDay, proj, daysLeft: Math.ceil(c.left), allowance: c.left > 0 ? leftGB / c.left : 0,
@@ -2443,11 +2469,17 @@ function planSummary(u, plan) {
 function planBar(s) {
   return h("div", { class: "plan-bar" + (s.pct >= 90 ? " bad" : s.pct >= 80 ? " warn" : "") }, h("i", { style: `width:${s.pct.toFixed(1)}%` }));
 }
-function planCard(u, plan, compact) {
-  const s = planSummary(u, plan);
+// at: when the numbers were read (landline plans are typed in by hand from the ISP's app)
+function planCard(u, plan, compact, at) {
+  const s = planSummary(u, plan, at);
   if (!s) return null;
+  if (at) s.daysLeft = Math.ceil(planCycle(plan.day).left);
+  const age = at ? Math.floor((Date.now() - at) / 86400000) : 0;
   return h("div", { class: "card" },
     h("h3", null, [ic("package"), "الباقة"], h("a", { class: "btn small sp", href: "#plan" }, compact ? "التفاصيل" : "تعديل")),
+    at ? h("p", { class: age >= 3 ? "note warn" : "hint", style: "margin:0 0 8px" },
+      age >= 3 ? `الأرقام دي من ${age} يوم. افتح My WE واكتب المتبقي من جديد عشان الحساب يبقى مظبوط.`
+        : "آخر تحديث للمتبقي: " + (age === 0 ? "النهارده" : age === 1 ? "امبارح" : "من يومين")) : null,
     h("div", { class: "plan-big" }, h("b", null, s.usedGB.toFixed(1)), " / ", h("b", null, plan.gb), " جيجا", h("span", { class: "muted" }, ` (${s.pct.toFixed(0)}%)`)),
     planBar(s),
     h("div", { class: "plan-facts" },
@@ -2467,11 +2499,46 @@ function planAlert(u) {
   toast(`صرفت ${s.pct.toFixed(0)}% من الباقة. فاضل ${s.leftGB.toFixed(1)} جيجا.`, "bad");
 }
 
+/* ---------- landline (DSL / fiber) plan: the router doesn't know the quota, only the ISP does ---------- */
+const MY_WE = "https://my.te.eg/";
+const GIB = 1073741824;
+function landPlan() { const p = lsGet("rpLandPlan", null); return p && p.gb > 0 && p.left >= 0 && p.at ? p : null; }
+function landCard(compact) {
+  const p = landPlan();
+  return p ? planCard({ used: Math.max(0, p.gb - p.left) * GIB }, p, compact, p.at) : null;
+}
+function landPlanPage(main) {
+  const p = lsGet("rpLandPlan", null) || {};
+  const gb = h("input", { type: "number", min: "1", max: "5000", step: "1", value: p.gb || "", placeholder: "مثلًا 140" });
+  const left = h("input", { type: "number", min: "0", max: "5000", step: "0.01", value: p.left !== undefined ? p.left : "", placeholder: "مثلًا 85.5" });
+  const day = h("input", { type: "number", min: "1", max: "31", value: p.day || "", placeholder: "مثلًا 1" });
+  const empty = () => h("div", { class: "card empty" }, "اكتب حجم الباقة والمتبقي منها، واللوحة هتحسبلك بتصرف قد إيه في اليوم وهتخلص إمتى.");
+  const summary = h("div", null, landCard() || empty());
+  const box = h("div", { class: "card" },
+    h("h3", null, [ic("package"), "باقة النت الأرضي"]),
+    h("p", { class: "muted", style: "margin-top:0" }, "الراوتر الأرضي مش بيعرف باقتك، الشركة هي اللي بتعدّ. افتح My WE، شوف المتبقي، واكتبه هنا."),
+    h("div", { class: "row", style: "margin-bottom:14px" },
+      h("a", { class: "btn primary", href: MY_WE, target: "_blank", rel: "noopener noreferrer" }, [ic("external"), "افتح My WE"]),
+      h("span", { class: "hint", style: "margin:0" }, "لو شركتك مش WE، افتح موقع أو تطبيق شركتك.")),
+    h("div", { class: "form-grid" },
+      h("label", null, "حجم الباقة (جيجا)", gb),
+      h("label", null, "المتبقي دلوقتي (جيجا)", left),
+      h("label", null, "يوم التجديد في الشهر", day)),
+    h("div", { class: "form-actions" }, h("button", { class: "btn primary", onclick: () => {
+      const g = Number(gb.value), l = Number(left.value), d = Number(day.value);
+      if (!(g > 0)) { toast("اكتب حجم الباقة بالجيجا", "bad"); return; }
+      if (left.value === "" || !(l >= 0) || l > g) { toast("المتبقي لازم يكون رقم من 0 لحد حجم الباقة", "bad"); return; }
+      if (!(d >= 1 && d <= 31)) { toast("يوم التجديد من 1 لـ 31", "bad"); return; }
+      lsSet("rpLandPlan", { gb: g, left: l, day: d, at: Date.now() });
+      summary.replaceChildren(landCard() || empty());
+      toast("اتحفظ", "ok");
+    } }, "احفظ")),
+    h("p", { class: "hint" }, "كل ما تحدّث المتبقي، الحساب بيبقى أدق. الأرقام بتتحفظ في المتصفح ده بس."));
+  main.replaceChildren(pageHead("الباقة", "استهلاك باقة النت الأرضي"), h("div", { class: "grid cols-2" }, box, summary));
+}
+
 TOOLS.plan = async (main) => {
-  if (!DRV || !(DRV.usage || DRV.sms || DRV.ussd)) {
-    main.replaceChildren(pageHead("الباقة والرسايل", ""), h("div", { class: "card empty" }, "الصفحة دي للراوترات الهوائي (4G) بس."));
-    return;
-  }
+  if (!DRV || !(DRV.usage || DRV.sms || DRV.ussd)) return landPlanPage(main);
   const u = DRV.usage ? await soft(dcall(() => DRV.usage())) : null;
   let plan = myPlan(u);
   const gb = h("input", { type: "number", min: "1", max: "5000", step: "1", value: plan ? plan.gb : "", placeholder: "مثلًا 140" });
@@ -2533,6 +2600,172 @@ TOOLS.plan = async (main) => {
   main.replaceChildren(pageHead("الباقة والرسايل", "استهلاك الباقة ورصيدك ورسايل الشريحة"),
     planBox ? h("div", { class: "grid cols-2" }, planBox, summary) : null,
     ussdBox, smsBox);
+};
+
+/* ---------- per-device monthly data caps ----------
+ * The router only reports each device's running byte counter (when it reports one at all). The panel adds up the
+ * growth of that counter per device for the month and cuts the device off when it passes its cap, so it counts and
+ * enforces only while the panel is open somewhere. Kept in this browser: rpCaps {mac: {gb, name, cut, warned}},
+ * rpDevUse {cycle, devs: {mac: {used, last}}}, rpCapDay (the day the month starts). */
+const capConf = () => lsGet("rpCaps", {});
+const capDay = () => lsGet("rpCapDay", 0) || (landPlan() || lsGet("rpPlan", null) || {}).day || 1;
+const hasBytes = (d) => d.bytes !== null && d.bytes !== undefined;
+async function capDevices() {
+  if (DRV) return ((await dcall(() => DRV.devices())) || []).map((d) => ({ ...d, name: devName(d) }));
+  return (await loadNet()).list;
+}
+async function capCut(d) {
+  if (DRV) { if (!DRV.block) return false; await dcall(() => DRV.block(d)); return true; }
+  await blockInternet(d);
+  return true;
+}
+async function capRestore(mac, devs) {
+  if (DRV) {
+    if (!DRV.unblock) return false;
+    await dcall(() => DRV.unblock((devs || []).find((x) => x.mac === mac) || { mac }));
+    return true;
+  }
+  const dv = (await loadNet()).list.find((x) => x.mac === mac);
+  if (dv) await unblockInternet(dv);
+  return true;
+}
+let capBusy = false;
+async function capTick(devs) {
+  if (capBusy) return null;
+  capBusy = true;
+  try {
+    devs = devs || await capDevices();
+    const conf = capConf();
+    const cyc = planCycle(capDay()).start.toDateString();
+    let u = lsGet("rpDevUse", null);
+    if (!u || u.cycle !== cyc) {           // a new month: counts start over, and devices we cut get the internet back
+      let restored = 0;
+      for (const [mac, c] of Object.entries(conf)) {
+        c.warned = false;
+        if (c.cut && await capRestore(mac, devs).catch((e) => { if (e.message === "login") throw e; return false; })) { c.cut = false; restored++; }
+      }
+      const old = (u && u.devs) || {};
+      u = { cycle: cyc, devs: {} };
+      for (const [m, e] of Object.entries(old)) u.devs[m] = { used: 0, last: e.last };
+      if (restored) toast("شهر جديد: الأجهزة اللي اتقطعت بسبب الحد رجعلها النت", "ok");
+    }
+    for (const d of devs) {
+      if (!hasBytes(d) || !d.mac) continue;
+      const e = u.devs[d.mac];
+      if (!e) { u.devs[d.mac] = { used: 0, last: d.bytes }; continue; }   // first time we see it: count from now on
+      e.used += d.bytes >= e.last ? d.bytes - e.last : d.bytes;          // smaller than last time: the router restarted its count
+      e.last = d.bytes;
+    }
+    lsSet("rpDevUse", u);
+    for (const [mac, c] of Object.entries(conf)) {
+      const e = u.devs[mac];
+      if (!e || c.cut || !(c.gb > 0) || e.used < c.gb * GIB) continue;
+      const d = devs.find((x) => x.mac === mac) || { mac, name: c.name };
+      const who = c.name || d.name || mac;
+      try {
+        if (await capCut(d)) { c.cut = true; toast(`${who} خلّص الـ ${c.gb} جيجا بتوعه، والنت اتقطع عنه لحد الشهر الجاي`, "bad"); }
+        else if (!c.warned) { c.warned = true; toast(`${who} عدّى الـ ${c.gb} جيجا، بس الراوتر ده مش بيسمح للوحة تقطع النت`, "bad"); }
+      } catch (err) { if (err.message === "login") throw err; }   // try again on the next round
+    }
+    lsSet("rpCaps", conf);
+    return u;
+  } finally { capBusy = false; }
+}
+
+function capNoCount(devs) {
+  const keys = [...new Set(devs.flatMap((d) => d.keys || []))];
+  const pre = h("pre", { class: "diag-keys", "data-notr": "", dir: "ltr" }, keys.length ? keys.join(", ") : "—");
+  return h("div", { class: "card" },
+    h("h3", null, [ic("info"), "راوترك مش بيقول كل جهاز صرف قد إيه"]),
+    h("p", { class: "muted", style: "margin-top:0" }, "علشان اللوحة تحدد استهلاك جهاز، لازم الراوتر نفسه يعدّ استهلاك كل جهاز لوحده. الراوتر ده بيدّي اسم الجهاز والـ IP بس، من غير عداد استهلاك، فاللوحة مش هتقدر تعرف كل جهاز صرف كام. وأي رقم هتطلعه هيبقى تخمين."),
+    h("p", { class: "muted" }, "اللي تقدر تعمله على راوترك دلوقتي:"),
+    h("div", { class: "quick-links" },
+      !DRV ? h("a", { class: "btn", href: "#schedule" }, [ic("clock"), "مواعيد النت للأطفال"]) : null,
+      !DRV || DRV.block ? h("a", { class: "btn", href: "#devices" }, [ic("block"), "احظر جهاز"]) : null,
+      h("a", { class: "btn", href: "#plan" }, [ic("package"), "تابع الباقة كلها"])),
+    h("details", { class: "diag" },
+      h("summary", null, "بيانات للمطوّر"),
+      h("p", { class: "hint" }, "دي أسماء الخانات اللي الراوتر بيبعتها عن كل جهاز (الأسماء بس، من غير أي قيم). لو ابعتها لينا نشوف إذا كان فيه عداد مستخبي."),
+      pre,
+      h("button", { class: "btn small", onclick: async () => { try { await navigator.clipboard.writeText(pre.textContent); toast("اتنسخت", "ok"); } catch { toast("مقدرتش أنسخ. حدد النص وانسخه بإيدك", "bad"); } } }, "انسخ")));
+}
+
+TOOLS.caps = async (main) => {
+  let devs = await capDevices();
+  if (!devs.some(hasBytes)) {
+    main.replaceChildren(pageHead("حدود الاستهلاك", "حدد لكل جهاز أقصى استهلاك في الشهر"), capNoCount(devs));
+    return;
+  }
+  const canCut = DRV ? !!DRV.block : true;
+  let u = (await capTick(devs)) || lsGet("rpDevUse", { devs: {} });
+  const listEl = h("div", { class: "devices" });
+  const usedOf = (mac) => (u.devs[mac] ? u.devs[mac].used : 0);
+  const save = (conf) => lsSet("rpCaps", conf);
+  const act = (txt, cls, fn) => h("button", { class: "btn small " + cls, onclick: (e) => busy(e.currentTarget, async () => { await fn(); paint(); }) }, txt);
+
+  function row(mac) {
+    const conf = capConf(), c = conf[mac];
+    const d = devs.find((x) => x.mac === mac) || { mac, name: c ? c.name : mac, online: false };
+    const used = usedOf(mac), pct = c ? Math.min(100, (used / (c.gb * GIB)) * 100) : 0;
+    const inp = h("input", { type: "number", min: "0.1", step: "0.1", value: c ? c.gb : "", placeholder: "جيجا", class: "cap-in" });
+    const acts = [inp, act("احفظ", "primary", async () => {
+      const g = Number(inp.value);
+      if (!(g > 0)) throw new Error("اكتب الحد بالجيجا، زي 10");
+      const cf = capConf();
+      cf[mac] = { ...(cf[mac] || {}), gb: g, name: d.name, warned: false };
+      if (cf[mac].cut && used < g * GIB && await capRestore(mac, devs)) cf[mac].cut = false;
+      save(cf); toast(`الحد بتاع ${d.name} بقى ${g} جيجا في الشهر`, "ok");
+    })];
+    if (c) acts.push(act("شيل الحد", "ghost", async () => {
+      const cf = capConf();
+      if (cf[mac].cut) await capRestore(mac, devs);
+      delete cf[mac]; save(cf); toast(`اتشال الحد عن ${d.name}`, "ok");
+    }));
+    if (c && c.cut) acts.push(act("صفّر العداد ورجّع النت", "ok-ghost", async () => {
+      const uu = lsGet("rpDevUse", u); if (uu.devs[mac]) uu.devs[mac].used = 0; lsSet("rpDevUse", uu); u = uu;
+      const cf = capConf();
+      if (await capRestore(mac, devs)) cf[mac].cut = false;
+      save(cf); toast(`رجع النت لـ ${d.name}`, "ok");
+    }));
+    return h("div", { class: "device cap-row" + (c && c.cut ? " blocked" : ""), "data-key": mac },
+      h("div", { class: "ico" }, devIcon({ host: d.name, conn: d.conn || "" })),
+      h("div", { class: "cap-main" },
+        h("div", { class: "name" }, d.name,
+          c && c.cut ? h("span", { class: "badge bad" }, "اتقطع") : d.online === false ? h("span", { class: "badge" }, "مش متصل") : null),
+        h("div", { class: "meta" }, h("span", null, "الشهر ده: ", h("b", { class: "num" }, (used / GIB).toFixed(2)), c ? ` من ${c.gb} جيجا` : " جيجا"),
+          hasBytes(d) || !d.online ? null : h("span", null, "الراوتر مش بيعدّ للجهاز ده")),
+        c ? planBar({ pct }) : null),
+      h("div", { class: "acts" }, acts));
+  }
+  function paint() {
+    if (listEl.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;   // don't wipe what's being typed
+    const conf = capConf();
+    const macs = [...new Set([...devs.filter((d) => d.mac && d.online !== false).map((d) => d.mac), ...Object.keys(conf)])];
+    macs.sort((a, b) => (!!conf[b] - !!conf[a]) || usedOf(b) - usedOf(a));
+    swapList(listEl, macs.length ? macs.map(row) : [h("div", { class: "empty", "data-key": "none" }, "مفيش أجهزة متصلة")]);
+  }
+
+  const dayIn = h("input", { type: "number", min: "1", max: "31", value: capDay(), class: "cap-in" });
+  main.replaceChildren(
+    pageHead("حدود الاستهلاك", "حدد لكل جهاز أقصى استهلاك في الشهر، ولو عداه النت يقف عنده"),
+    h("div", { class: "note info" }, "اللوحة هي اللي بتعدّ وبتقطع، فلازم تفضل مفتوحة على جهاز (كمبيوتر سايبه شغال مثلًا). لو اتقفلت، الحد مش هيتطبق لحد ما تفتحها تاني."),
+    canCut ? null : h("div", { class: "note warn", style: "margin-top:10px" }, "الراوتر ده مش بيسمح للوحة تقطع النت، فهتنبهك بس لما جهاز يعدّي الحد."),
+    h("div", { class: "card", style: "margin-top:16px" },
+      h("h3", null, [ic("pie"), "الأجهزة"],
+        h("span", { class: "sp row cap-day" }, h("span", { class: "muted" }, "الشهر بيبدأ يوم"), dayIn,
+          h("button", { class: "btn small", onclick: () => {
+            const v = Number(dayIn.value);
+            if (!(v >= 1 && v <= 31)) { toast("اليوم من 1 لـ 31", "bad"); return; }
+            if (v === capDay()) return;
+            lsSet("rpCapDay", v); toast("اتحفظ. عداد الشهر بيبدأ من الأول على اليوم الجديد", "ok");
+          } }, "احفظ"))),
+      h("p", { class: "hint", style: "margin-top:0" }, "اكتب الحد بالجيجا جنب أي جهاز ودوس احفظ. أول مرة اللوحة تشوف جهاز، بتبدأ تعدّ له من اللحظة دي."),
+      listEl));
+  paint();
+  autoTimer = setInterval(async () => {
+    if (!currentView || currentView.name !== "caps") return;
+    try { devs = await capDevices(); const nu = await capTick(devs); if (nu) u = nu; paint(); } catch {}
+  }, 30000);
 };
 
 /* ---------- light / dark and Arabic / English ---------- */
@@ -2694,7 +2927,14 @@ if (DIRECT && FAMILY !== "zte" && DRIVERS[FAMILY]) {
   $("#side a[data-view=system]").lastChild.textContent = "الصيانة";
 }
 Object.assign(VIEWS, TOOLS);
-if (DRV && (DRV.usage || DRV.sms)) document.body.classList.add("mobile");
+if (DRV && (DRV.usage || DRV.sms || DRV.ussd)) document.body.classList.add("mobile");
+else $("#side a[data-view=plan]").lastChild.textContent = "الباقة";   // landline: no SIM, so no messages
+// device caps keep counting on every page, not only on their own (that one refreshes itself every 30 s)
+setInterval(() => {
+  if ($("#app").classList.contains("hidden") || !Object.keys(capConf()).length) return;
+  if (currentView && currentView.name === "caps") return;
+  capTick().catch(() => {});
+}, 60000);
 $$(".side a").forEach((a) => a.setAttribute("aria-label", a.textContent.trim()));
 setMini(!!lsGet("rpSideMini", false));
 applyTheme();
