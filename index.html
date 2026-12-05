@@ -322,6 +322,18 @@
 </div>
 
 <script>
+  /* Browsers (and some networks) keep an old copy of this page for a while, and people drag the bookmark from it.
+   * Ask the server for the current page; if this script isn't in it any more, reload once from the server. */
+  (function () {
+    var me = document.currentScript;
+    if (!me || !/\.github\.io$/.test(location.hostname) || /[?&]fresh=/.test(location.search)) return;
+    var norm = function (t) { return t.replace(/\r\n?/g, "\n"); };
+    fetch(location.pathname + "?fresh=" + Date.now(), { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.text() : ""; })
+      .then(function (t) { if (t && norm(t).indexOf(norm(me.textContent)) < 0) location.replace(location.pathname + "?fresh=" + Date.now() + location.hash); })
+      .catch(function () {});
+  })();
+
   /* Where this site lives. On GitHub Pages it's this page's own folder, so a renamed account keeps working. */
   var SITE = /\.github\.io$/.test(location.hostname) ? location.origin + location.pathname.replace(/[^\/]*$/, "") : "https://su2sxw2.github.io/router-panel/";
   var HOST = SITE.replace(/^https?:\/\//, "").split("/")[0];
